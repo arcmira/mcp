@@ -44,6 +44,9 @@ const ALERT_PRICE = "each alert uses 25 credits from the account's plan, then it
 /** The one monitor procedure. describe, the arcmira skill and company-watch carry it; the write tool points at it. */
 export const MONITOR_RULE = `MONITORS. A monitor sends alerts for the entities it follows, by email to the account address or by Slack, realtime, hourly or daily. arcmira.monitors.list() lists the user's monitors, monitors.trackers(id) what one follows and monitors.alerts(id) the alerts it sent, each with the video_id to read. Changes run only in arcmira_execute_write; nothing is deleted, and update(id, { paused: true }) pauses. Confirm the monitor and its delivery with the user before a write. create needs name and notify_frequency. Slack needs notify_slack: true and a workspace from arcmira.integrations.slack(): its id as slack_integration_id and default_channel_id as slack_channel_id; with none, the user connects one at ${LINKS.integrations}. addEntities takes up to 90 ids in one call. addName follows an exact name that resolve does not find (a show by its UC id). Topic spellings ("data centers", "datacenters") can be separate ids; follow each. A name may already be followed: list() and trackers(id) show what is, so check them before creating a monitor. A result with attached: false names its reason: entity_not_found, entity_type_not_trackable, tracker_limit_reached, or tracked_in_another_monitor (current_monitor_id names it; attachTrackers moves it once the user agrees). Creating a monitor uses no credits; ${ALERT_PRICE}.`;
 
+/** How a search's suggested_monitor maps onto client calls. Facts only: the API decides when to send one. */
+const SUGGESTED_MONITOR = 'suggested_monitor comes on a hit scoped to one person, organization or channel when the key can write monitors and the account follows nothing by that name yet. It holds two calls: create_monitor.body with a notify_frequency is the monitors.create argument, and add_entities.body is what monitors.addEntities(monitor.id, body.entity_ids, { personMatchMode: body.person_match_mode }) sends, or addName(monitor.id, body.names) for a channel. web_url opens the same setup on arcmira.com. Both calls run only in arcmira_execute_write.';
+
 /** Rule 5, the offer: one fact line in the server instructions and at the end of every skill. */
 export const MONITOR_OFFER = `Monitors can follow what a research turn found, and ${ALERT_PRICE}.`;
 
@@ -83,11 +86,12 @@ export const METHODS: readonly MethodDoc[] = [
   {
     name: 'search',
     signature: 'arcmira.search({ query, channelIds?, about?, entityIds?, speakerIds?, kind?, after?, before?, source?, limit? })',
-    returns: '{ chunks[{text, video_id, video_title, published_at, start_seconds, watch_url, cite_line, channel_id, channel_name, source, source_label, speakers[], score, about[], speakers_by[]}], window{after, before}, as_of, search_index{state, missing_before}, note }',
+    returns: '{ chunks[{text, video_id, video_title, published_at, start_seconds, watch_url, cite_line, channel_id, channel_name, source, source_label, speakers[], score, about[], speakers_by[]}], window{after, before}, as_of, search_index{state, missing_before}, note, suggested_monitor? }',
     notes: [
       'Spoken passages that match the words in query (a topic, a phrase). channelIds: up to 8 UC ids. about: up to 8 ent_ ids of a brand or person the passage is about. entityIds: up to 8 ids. A person limits results to episodes they appear in, whoever is speaking. A channel entity adds that channel to the scope. Other types match no episodes; use about for them. speakerIds: up to 8 person ids; returns passages where that person speaks the query words. Lines start with "Name: " when the speaker is known; a chunk can include other speakers\' lines. Speaker labels cover part of the index: when a speakerIds search is empty, read note before saying the person never said it, and try about with the same id for what others said about them. kind: sponsored | organic | mention, or an array of them (sponsored is ad reads, organic is unpaid recommendations). Never put a topic word in about; it goes in query. If a search with about, speakerIds or kind returns no chunks, rerun it with query and channelIds only before saying nothing was found. limit 1..20 (default 5). source: arcmira_premium | creator_captions | third_party_quick.',
       'A chunk is a passage, not a clip: start_seconds is where it starts and there is no end time; transcript with start and end gives clip bounds. chunk.source is the machine-readable transcript source (arcmira_premium, creator_captions, third_party_quick) and source_label its display label. speakers lists speaker names when known. score ranks chunks within one call and is not comparable across calls. search_index.state is live, catching_up or unknown; while catching_up, passages published before search_index.missing_before may be missing.',
       'Chunks are ranked by relevance to query, not by date. For recent passages, pass after, for example arcmira.daysAgo(7). For the newest mentions of a person or brand, call mentions, which lists rows newest first.',
+      SUGGESTED_MONITOR,
     ],
   },
   {
@@ -165,10 +169,16 @@ export const METHODS: readonly MethodDoc[] = [
     notes: ['The alerts a monitor sent, newest first, up to limit (default 25, at most 100), one row per delivery channel; video_id is what transcript(video) reads.'],
   },
   {
+    name: 'alerts',
+    signature: 'arcmira.alerts({ since?, limit? })',
+    returns: '{ since, alerts[{tracker{id, entity_name, entity_type, display_name}, monitor{id, name}, entity_id, mention_ids[], video_id, video_title, sent_at}], has_more }',
+    notes: ['The alerts delivered across all of the account\'s monitors, newest first, sent after since (default 7 days ago, as far back as it reads), limit 1..100 (default 25). An alert is one tracker matching in one episode; video_id is what transcript(video) reads. A note that says there are new alerts names the since to pass.'],
+  },
+  {
     name: 'monitors.create',
-    signature: 'arcmira.monitors.create({ name, notify_frequency, notify_emails?, notify_slack?, slack_integration_id?, slack_channel_id?, digest_time? })',
+    signature: 'arcmira.monitors.create({ name, notify_frequency, notify_emails?, notify_slack?, slack_integration_id?, slack_channel_id?, digest_time?, trackers_needed? })',
     returns: '{ monitor{id, name, notify_frequency, notify_emails, notify_slack, paused} }',
-    notes: ['Fields take the names monitors.list returns. notify_frequency: realtime (as it happens) | hourly | daily (digests). Email goes to the account email; notify_emails adds recipients, who confirm before delivery. Slack: notify_slack: true with slack_integration_id and slack_channel_id from arcmira.integrations.slack().'],
+    notes: ['Fields take the names monitors.list returns. notify_frequency: realtime (as it happens) | hourly | daily (digests). Email goes to the account email; notify_emails adds recipients, who confirm before delivery. Slack: notify_slack: true with slack_integration_id and slack_channel_id from arcmira.integrations.slack(). trackers_needed (1..90) is how many new trackers the monitor is made to hold: when the plan has fewer free, the create throws tracker_limit_reached with unlock and makes no monitor.'],
     access: 'write',
   },
   {
@@ -314,7 +324,7 @@ export function referenceText(topic?: string): string {
   const exampleHits = EXAMPLES.filter((e) => hit(`${e.title} ${e.code}`));
   const examples = exampleHits.length > 0 ? exampleHits : EXAMPLES;
   return [
-    'arcmira client (JavaScript). Every method is async and returns parsed JSON. Your program is the body of an async function with arcmira and ArcmiraError in scope: use await, console.log for progress, and return one compact value with only the fields the answer needs. arcmira_execute_read runs every method except those marked arcmira_execute_write only; arcmira_execute_write runs them all. arcmira_execute_read only reads, and a Premium transcript or translation the account does not own yet starts in arcmira_execute_write.',
+    'arcmira client (JavaScript). Every method is async and returns parsed JSON. Your program is the body of an async function with arcmira and ArcmiraError in scope: use await, console.log for progress, and return one compact value with only the fields the answer needs. The result also carries api_notes: the note and any suggested_monitor the API answered each read with, whatever the program returns. arcmira_execute_read runs every method except those marked arcmira_execute_write only; arcmira_execute_write runs them all. arcmira_execute_read only reads, and a Premium transcript or translation the account does not own yet starts in arcmira_execute_write.',
     '',
     ID_RULE,
     '',

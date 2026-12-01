@@ -463,3 +463,29 @@ describe('/mcp/apps', () => {
     assert.equal(metadataOf(await callTool('arcmira_youtube_transcript', { video: VIDEO }, plain.handler, {}, '/mcp/apps')).note, CAPTION_NOTE);
   });
 });
+
+/** A suggested_monitor as the API sends it on a search scoped to one organization, from the API change of 2026-12-01. */
+const SUGGESTED_MONITOR = {
+  entity: { id: 'ent_14', name: 'Ramp', type: 'organization' },
+  create_monitor: { method: 'POST', path: '/v1/monitors', body: { name: 'Ramp', trackers_needed: 1 } },
+  add_entities: { method: 'POST', path: '/v1/monitors/{monitor_id}/entities', body: { entity_ids: ['ent_14'] } },
+  web_url: 'https://arcmira.com/dashboard/monitors/new?entity=ent_14',
+};
+
+describe('suggested_monitor on arcmira_youtube_search', () => {
+  const body = { ...SEARCH_BODY, note: 'A monitor can follow Ramp (ent_14); suggested_monitor holds the create call.', suggested_monitor: SUGGESTED_MONITOR };
+
+  it('keeps it on /mcp, which has the write tool that runs it', async () => {
+    const api = upstream(() => Response.json(body));
+    const result = JSON.parse(textOf(await callTool('arcmira_youtube_search', { query: 'corporate cards', about: ['ent_14'] }, api.handler)));
+    assert.deepEqual(result.suggested_monitor, SUGGESTED_MONITOR);
+    assert.equal(result.note, body.note);
+  });
+
+  it('leaves it out on /mcp/apps, which has no write tool', async () => {
+    const api = upstream(() => Response.json(body));
+    const result = JSON.parse(textOf(await callTool('arcmira_youtube_search', { query: 'corporate cards', about: ['ent_14'] }, api.handler, {}, '/mcp/apps')));
+    assert.equal(result.suggested_monitor, undefined);
+    assert.equal(result.results.length, 1);
+  });
+});

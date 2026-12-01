@@ -498,6 +498,21 @@
             "description": "Transcription jobs belong to an account; sign up for a key."
           },
           {
+            "code": "list_in_use",
+            "type": "conflict_error",
+            "description": "A monitor filter points to the list, so it cannot be deleted. The message names the filters; delete them or change their show row first."
+          },
+          {
+            "code": "list_limit_reached",
+            "type": "invalid_request_error",
+            "description": "A list holds at most 50 shows. Remove a show before you add another."
+          },
+          {
+            "code": "list_not_found",
+            "type": "not_found",
+            "description": "No list with this id on the account."
+          },
+          {
             "code": "member_limit",
             "type": "quota_exceeded",
             "gate": "rows",
@@ -648,6 +663,11 @@
             "code": "tracker_delivery_retired",
             "type": "invalid_request_error",
             "description": "Trackers have no delivery of their own: a tracker alerts through its monitor. Omit notify_email, notify_webhook, notify_slack, webhook_url, slack_channel_id and slack_integration_id, or send the value that means the monitor's delivery (true for notify_email, false or null for the rest), and set delivery with PATCH /v1/monitors/{id}. param names the field."
+          },
+          {
+            "code": "tracker_limit_reached",
+            "type": "permission_error",
+            "description": "The plan holds no more trackers, and a monitor filter counts as one. unlock names the plan that holds more; removing a tracker also makes room."
           },
           {
             "code": "tracker_not_found",
@@ -3972,6 +3992,13 @@
           "window": {
             "$ref": "#/components/schemas/PublicationWindow"
           },
+          "note": {
+            "type": "string",
+            "description": "One steering sentence for the agent reading this."
+          },
+          "suggested_monitor": {
+            "$ref": "#/components/schemas/SuggestedMonitor"
+          },
           "chunks": {
             "type": "array",
             "items": {
@@ -4175,10 +4202,6 @@
               "url"
             ],
             "description": "Present with freshness when your plan's freshness gate cut the window; note says so."
-          },
-          "note": {
-            "type": "string",
-            "description": "One steering sentence for the agent reading this."
           }
         },
         "required": [
@@ -4187,10 +4210,10 @@
           "returned",
           "filters",
           "window",
+          "note",
           "chunks",
           "as_of",
-          "search_index",
-          "note"
+          "search_index"
         ],
         "example": {
           "query": "Ramp corporate cards",
@@ -4216,6 +4239,32 @@
           "window": {
             "after": "2026-08-01T00:00:00Z",
             "before": null
+          },
+          "note": "Quote text as a spoken beat of a few sentences and cite watch_url with published_at. State the window from window.after when you passed one. Arcmira can watch Ramp (ent_14) and report new mentions in real time. Monitors are free to create; suggested_monitor holds the create call. Create it with POST /v1/monitors or in the web app: https://arcmira.com/monitors?create=true&entity=Ramp&type=organization&entityId=14",
+          "suggested_monitor": {
+            "entity": {
+              "id": "ent_14",
+              "name": "Ramp",
+              "type": "organization"
+            },
+            "create_monitor": {
+              "method": "POST",
+              "path": "/v1/monitors",
+              "body": {
+                "name": "Ramp",
+                "trackers_needed": 1
+              }
+            },
+            "add_entities": {
+              "method": "POST",
+              "path": "/v1/monitors/{monitor_id}/entities",
+              "body": {
+                "entity_ids": [
+                  "ent_14"
+                ]
+              }
+            },
+            "web_url": "https://arcmira.com/monitors?create=true&entity=Ramp&type=organization&entityId=14"
           },
           "chunks": [
             {
@@ -4257,8 +4306,7 @@
           "search_index": {
             "state": "live",
             "missing_before": null
-          },
-          "note": "Quote text as a spoken beat of a few sentences and cite watch_url with published_at. State the window from window.after when you passed one."
+          }
         }
       },
       "NamedEntityRef": {
@@ -4288,6 +4336,154 @@
           "name",
           "type"
         ]
+      },
+      "SuggestedMonitor": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "ent_ id for a person or organization; YouTube channel id (UC...) for a channel."
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "organization",
+                  "channel"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "type"
+            ],
+            "description": "What the monitor would follow: the one subject this search was scoped to."
+          },
+          "create_monitor": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "POST"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "enum": [
+                  "/v1/monitors"
+                ]
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "trackers_needed": {
+                    "type": "number",
+                    "enum": [
+                      1
+                    ],
+                    "description": "Asks the create to answer 403 tracker_limit_reached, making no monitor, when the plan has no free tracker for step two."
+                  }
+                },
+                "required": [
+                  "name",
+                  "trackers_needed"
+                ],
+                "description": "The create body. Alerts go by email to the account address, as they happen; add delivery fields from POST /v1/monitors to change that."
+              }
+            },
+            "required": [
+              "method",
+              "path",
+              "body"
+            ],
+            "description": "Step one: create the monitor. The answer carries monitor.id."
+          },
+          "add_entities": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "POST"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "enum": [
+                  "/v1/monitors/{monitor_id}/entities"
+                ],
+                "description": "Put the monitor.id from step one in place of {monitor_id}."
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "entity_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "channel"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type"
+                      ]
+                    }
+                  },
+                  "person_match_mode": {
+                    "type": "string",
+                    "enum": [
+                      "both"
+                    ]
+                  }
+                },
+                "description": "The body exactly as POST /v1/monitors/{id}/entities takes it."
+              }
+            },
+            "required": [
+              "method",
+              "path",
+              "body"
+            ],
+            "description": "Step two: follow the subject in that monitor."
+          },
+          "web_url": {
+            "type": "string",
+            "description": "arcmira.com monitor setup with this subject filled in, for a person who sets it up in the web app."
+          }
+        },
+        "required": [
+          "entity",
+          "create_monitor",
+          "add_entities",
+          "web_url"
+        ],
+        "description": "Present on a hit scoped to one person (by or about), organization (about) or channel (one channel id, no entity filter) when the key can write monitors and the account follows nothing by that name yet. note says so."
       },
       "TranscriptSearchChunk": {
         "type": "object",
@@ -5914,7 +6110,15 @@
                 },
                 "entity_type": {
                   "type": "string",
-                  "description": "Tracked entity type."
+                  "description": "Tracked entity type, or filter for a monitor filter."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "entity",
+                    "filter"
+                  ],
+                  "description": "entity: the tracker follows one entity or exact name. filter: a monitor filter (POST /v1/monitors/{id}/filters); entity_name is a generated key and filters holds the filter."
                 },
                 "display_name": {
                   "type": "string",
@@ -5958,6 +6162,7 @@
                 "id",
                 "entity_name",
                 "entity_type",
+                "kind",
                 "display_name",
                 "paused",
                 "paused_at",
@@ -6187,6 +6392,133 @@
         ],
         "description": "One delivery of an alert. Each alert uses 25 credits once, however many channels and recipients deliver it."
       },
+      "AccountAlertListResponse": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "The instant the read started after."
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountAlert"
+            },
+            "description": "Newest first."
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "True when more alerts after since exist past limit. Raise limit, up to 100, or pass the oldest sent_at as since on a narrower read."
+          }
+        },
+        "required": [
+          "since",
+          "alerts",
+          "has_more"
+        ]
+      },
+      "AccountAlert": {
+        "type": "object",
+        "properties": {
+          "tracker": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Tracker id."
+              },
+              "entity_name": {
+                "type": "string",
+                "description": "Tracked name."
+              },
+              "entity_type": {
+                "type": "string",
+                "description": "Tracked entity type, or filter for a monitor filter."
+              },
+              "display_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "User-facing display name for the tracker. Null when not customized."
+              }
+            },
+            "required": [
+              "id",
+              "entity_name",
+              "entity_type",
+              "display_name"
+            ],
+            "description": "The tracker that matched."
+          },
+          "monitor": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Monitor id. GET /v1/monitors/{id}/alerts lists its deliveries."
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Monitor name."
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "description": "The monitor the tracker sits in. Null when it sits in none."
+          },
+          "entity_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Public id (\"ent_{n}\") of the entity that matched, when a delivery recorded it."
+          },
+          "mention_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Public ids (\"men_{n}\") of the mentions the alert carried, as on /v1/mentions results. Empty when only a digest email carried it."
+          },
+          "video_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "YouTube video id of the episode; GET /v1/transcripts/{video_id} reads it."
+          },
+          "video_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Episode title."
+          },
+          "sent_at": {
+            "type": "string",
+            "description": "When the alert was delivered."
+          }
+        },
+        "required": [
+          "tracker",
+          "monitor",
+          "entity_id",
+          "mention_ids",
+          "video_id",
+          "video_title",
+          "sent_at"
+        ],
+        "description": "One alert: a tracker matched in one episode. It counts once however many channels, recipients or digests carried it."
+      },
       "MonitorAddTrackersResponse": {
         "type": "object",
         "properties": {
@@ -6222,6 +6554,142 @@
               "$ref": "#/components/schemas/MonitorEntityResult"
             },
             "description": "One result per distinct requested entity id, then one per distinct requested name, each in request order."
+          },
+          "access": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "invalid_request_error",
+                  "authentication_error",
+                  "permission_error",
+                  "quota_exceeded",
+                  "rate_limit_error",
+                  "not_found",
+                  "conflict_error",
+                  "server_error"
+                ],
+                "description": "The error class. It fixes the HTTP status: invalid_request_error 400, authentication_error 401, quota_exceeded 402, permission_error 403, not_found 404, conflict_error 409, rate_limit_error 429, server_error 500. Switch on it for retry and gate handling."
+              },
+              "code": {
+                "type": "string",
+                "description": "The specific condition, stable and snake_case; doc_url anchors on it. x-arcmira-codes on this schema lists every code with its type, gate and meaning. The list is open: new codes may appear inside an existing type, so switch on type and gate first."
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "no_credential",
+                  "invalid",
+                  "revoked"
+                ],
+                "description": "Only on invalid_api_key. no_credential: nothing was sent. invalid: a credential was sent and is unknown or malformed. revoked: the key exists and is no longer usable."
+              },
+              "message": {
+                "type": "string",
+                "description": "One plain line. Names the fix or the unlock."
+              },
+              "param": {
+                "type": "string",
+                "description": "The query or body parameter the gate refused, when one did."
+              },
+              "gate": {
+                "type": "string",
+                "enum": [
+                  "rows",
+                  "key",
+                  "plan",
+                  "freshness",
+                  "exposure_law",
+                  "rate",
+                  "pagination"
+                ],
+                "description": "Which boundary refused. Present on every gate error; switch on it without parsing the message."
+              },
+              "resource": {
+                "$ref": "#/components/schemas/ErrorResource"
+              },
+              "unlock": {
+                "type": "object",
+                "properties": {
+                  "tier": {
+                    "type": "string",
+                    "description": "The plan that lifts the gate."
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
+                  },
+                  "offer": {
+                    "type": "null",
+                    "description": "Reserved for the agent-discount offer. Always null today."
+                  },
+                  "action": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "description": "What the call does. send_signup_code sends a verification code to an address for an account key."
+                      },
+                      "method": {
+                        "type": "string",
+                        "description": "HTTP method to use."
+                      },
+                      "url": {
+                        "type": "string",
+                        "description": "Absolute endpoint carrying its ?src= attribution. Call it verbatim."
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "method",
+                      "url"
+                    ],
+                    "description": "The request that lifts the gate with no human, present when the caller can fix this itself. A key gate carries the signup send here; a plan or quota gate has no action and its url is a page a person opens."
+                  }
+                },
+                "required": [
+                  "tier",
+                  "url",
+                  "offer"
+                ],
+                "description": "How to lift the gate. Present when the gate has an unlock."
+              },
+              "retry_after_seconds": {
+                "type": "integer",
+                "description": "Present on rate gates. Mirrors the Retry-After header."
+              },
+              "details": {
+                "type": "object",
+                "properties": {
+                  "quote": {
+                    "$ref": "#/components/schemas/RefusedQuote"
+                  },
+                  "limit": {
+                    "$ref": "#/components/schemas/Limit"
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  }
+                },
+                "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
+              },
+              "doc_url": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "code",
+              "message",
+              "doc_url",
+              "request_id"
+            ],
+            "description": "Present when a result carries tracker_limit_reached: code tracker_limit_reached, a message naming what the plan holds and the plan above it, and unlock with the url that starts that plan."
           }
         },
         "required": [
@@ -6278,7 +6746,7 @@
               "tracker_limit_reached",
               "tracked_in_another_monitor"
             ],
-            "description": "Why attached is false. Values: entity_not_found (no entity has this id), entity_type_not_trackable (only person, organization, product, topic and channel entities can be tracked), tracker_limit_reached (the plan allows no more trackers; upgrade the plan for more), tracked_in_another_monitor (the account already follows this entity in current_monitor_id; it was left there, so move it with POST /v1/monitors/{id}/trackers if the user wants). A names result can only carry tracker_limit_reached or tracked_in_another_monitor."
+            "description": "Why attached is false. Values: entity_not_found (no entity has this id), entity_type_not_trackable (only person, organization, product, topic and channel entities can be tracked), tracker_limit_reached (the plan allows no more trackers; access holds the plan above it and unlock.url), tracked_in_another_monitor (the account already follows this entity in current_monitor_id; it was left there, so move it with POST /v1/monitors/{id}/trackers if the user wants). A names result can only carry tracker_limit_reached or tracked_in_another_monitor."
           },
           "current_monitor_id": {
             "type": "string",
@@ -6289,6 +6757,292 @@
           "tracker_id",
           "created",
           "attached"
+        ]
+      },
+      "MonitorFilterResponse": {
+        "type": "object",
+        "properties": {
+          "tracker": {
+            "$ref": "#/components/schemas/Tracker"
+          },
+          "filter": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "The filter as stored: names and shows as their canonical ent_ ids, a YouTube channel id turned into its show's ent_ id."
+          },
+          "sentence": {
+            "type": "string",
+            "description": "The filter in plain words, with real show and entity names, as alerts and the app show it."
+          },
+          "plan": {
+            "type": "string",
+            "enum": [
+              "free",
+              "pro",
+              "pro_plus"
+            ],
+            "description": "The lowest plan that runs this filter."
+          }
+        },
+        "required": [
+          "tracker",
+          "filter",
+          "sentence",
+          "plan"
+        ]
+      },
+      "Tracker": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Tracker id in the form \"trk_{hex}\"."
+          },
+          "entity_name": {
+            "type": "string",
+            "description": "The tracked entity name, as submitted."
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "The tracked entity type. Values: person, organization, product, topic, channel, or filter for a monitor filter."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "entity",
+              "filter"
+            ],
+            "description": "entity: the tracker follows one entity or exact name. filter: a monitor filter (POST /v1/monitors/{id}/filters); entity_name is a generated key and filters holds the filter."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "User-facing display name. Falls back to entity_name when not customized."
+          },
+          "filters": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "description": "Optional matching filters as submitted. Null when none were set."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "True when the tracker is paused."
+          },
+          "paused_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the tracker was paused. Null unless paused."
+          },
+          "last_notified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the tracker last produced an alert. Null until the first alert."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the tracker was created."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the tracker was last updated."
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "The monitor this tracker wakes, whose delivery its alerts use. Every tracker is in exactly one monitor."
+          },
+          "email_delivery_count": {
+            "type": "integer",
+            "description": "Email deliveries in the current billing period."
+          },
+          "webhook_delivery_count": {
+            "type": "integer",
+            "description": "Webhook deliveries in the current billing period."
+          },
+          "slack_delivery_count": {
+            "type": "integer",
+            "description": "Slack deliveries in the current billing period."
+          }
+        },
+        "required": [
+          "id",
+          "entity_name",
+          "entity_type",
+          "kind",
+          "display_name",
+          "filters",
+          "paused",
+          "paused_at",
+          "last_notified_at",
+          "created_at",
+          "updated_at",
+          "monitor_id",
+          "email_delivery_count",
+          "webhook_delivery_count",
+          "slack_delivery_count"
+        ]
+      },
+      "ListListResponse": {
+        "type": "object",
+        "properties": {
+          "lists": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/List"
+            },
+            "description": "Every list of the account, oldest first."
+          }
+        },
+        "required": [
+          "lists"
+        ]
+      },
+      "List": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "List id, lst_ and 32 hex digits. A filter's show row points to it: { field: \"show\", op: \"in_list\", value: id }."
+          },
+          "name": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entity_id": {
+                  "type": "string",
+                  "description": "The show's entity id, ent_ and digits."
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The show's name. Null when the show is no longer public."
+                },
+                "added_at": {
+                  "type": "string",
+                  "description": "When the show was added, ISO 8601."
+                }
+              },
+              "required": [
+                "entity_id",
+                "name",
+                "added_at"
+              ]
+            },
+            "description": "The shows, in the order they were added."
+          },
+          "item_count": {
+            "type": "integer",
+            "description": "How many shows the list holds, at most 50."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the name or the shows last changed."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "items",
+          "item_count",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "ListResponse": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "$ref": "#/components/schemas/List"
+          }
+        },
+        "required": [
+          "list"
+        ]
+      },
+      "ListTemplateListResponse": {
+        "type": "object",
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Send it as from_template to POST /v1/lists."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "entity_id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "entity_id",
+                      "name"
+                    ]
+                  },
+                  "description": "The shows a copy starts with."
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "description",
+                "items"
+              ]
+            }
+          }
+        },
+        "required": [
+          "templates"
+        ]
+      },
+      "ListDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
         ]
       },
       "SlackIntegrationListResponse": {
@@ -6371,96 +7125,6 @@
         "required": [
           "trackers",
           "count"
-        ]
-      },
-      "Tracker": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Tracker id in the form \"trk_{hex}\"."
-          },
-          "entity_name": {
-            "type": "string",
-            "description": "The tracked entity name, as submitted."
-          },
-          "entity_type": {
-            "type": "string",
-            "description": "The tracked entity type. Values: person, organization, product, topic, channel."
-          },
-          "display_name": {
-            "type": "string",
-            "description": "User-facing display name. Falls back to entity_name when not customized."
-          },
-          "filters": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "additionalProperties": {},
-            "description": "Optional matching filters as submitted. Null when none were set."
-          },
-          "paused": {
-            "type": "boolean",
-            "description": "True when the tracker is paused."
-          },
-          "paused_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "When the tracker was paused. Null unless paused."
-          },
-          "last_notified_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "When the tracker last produced an alert. Null until the first alert."
-          },
-          "created_at": {
-            "type": "string",
-            "description": "When the tracker was created."
-          },
-          "updated_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "When the tracker was last updated."
-          },
-          "monitor_id": {
-            "type": "string",
-            "description": "The monitor this tracker wakes, whose delivery its alerts use. Every tracker is in exactly one monitor."
-          },
-          "email_delivery_count": {
-            "type": "integer",
-            "description": "Email deliveries in the current billing period."
-          },
-          "webhook_delivery_count": {
-            "type": "integer",
-            "description": "Webhook deliveries in the current billing period."
-          },
-          "slack_delivery_count": {
-            "type": "integer",
-            "description": "Slack deliveries in the current billing period."
-          }
-        },
-        "required": [
-          "id",
-          "entity_name",
-          "entity_type",
-          "display_name",
-          "filters",
-          "paused",
-          "paused_at",
-          "last_notified_at",
-          "created_at",
-          "updated_at",
-          "monitor_id",
-          "email_delivery_count",
-          "webhook_delivery_count",
-          "slack_delivery_count"
         ]
       },
       "TrackerMutationResponse": {
@@ -9237,7 +9901,7 @@
         ],
         "operationId": "list_channel_videos",
         "summary": "Newest indexed videos of a channel",
-        "description": "The indexed videos of a YouTube channel, newest first, each with its video_id, title, publish date, duration, view count, and watch_url on arcmira.com. Pass next_cursor as cursor to continue. The signed token binds the route, filters, caller and visibility; invalid or old tokens return invalid_cursor. A first-page media ID fence excludes later insertions, including old-date backfills; edits and deletions to existing videos remain live. Call it for the latest or most recent episode of a show, or to list what a show published in a window, then pass a video_id to GET /v1/mentions/counts video_ids for what that episode mentions or to GET /v1/transcripts/{video_id} to read it. indexed_through is the newest date we hold for the channel. An empty list means nothing is indexed; this route cannot add a channel. Uses 4 credits per video returned past the first 5. Every gate is a typed error whose error.unlock.url names the plan that lifts it; pass src=mcp-tool only from the Arcmira MCP server.",
+        "description": "The indexed videos of a YouTube channel, newest first, each with its video_id, title, publish date, duration, view count, and watch_url on arcmira.com. Pass next_cursor as cursor to continue. The signed token binds the route, filters, caller and visibility; invalid or old tokens return invalid_cursor. A first-page media ID fence excludes later insertions, including old-date backfills; edits and deletions to existing videos remain live. Call it for the latest or most recent episode of a show, or to list what a show published in a window, then pass a video_id to GET /v1/mentions/counts video_ids for what that episode mentions or to GET /v1/transcripts/{video_id} to read it. indexed_through is the newest date we hold for the channel. An empty list means nothing is indexed for the channel. A request to add it can be sent with feedback (category missing, with the YouTube channel id, handle or URL in the note); the requester gets an email when it is added. Uses 4 credits per video returned past the first 5. Every gate is a typed error whose error.unlock.url names the plan that lifts it; pass src=mcp-tool only from the Arcmira MCP server.",
         "security": [
           {
             "bearerAuth": []
@@ -9682,6 +10346,12 @@
                     ],
                     "description": "Retired. A monitor belongs to the account the key acts in. Absent or null is ignored; any other value answers 400 team_id_retired. Create only.",
                     "deprecated": true
+                  },
+                  "trackers_needed": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90,
+                    "description": "The new trackers this monitor is made to hold, for a create followed by POST /v1/monitors/{id}/entities. When the plan has fewer free trackers than this, the create answers 403 tracker_limit_reached with unlock and makes no monitor. Omitted: no check. Create only."
                   }
                 },
                 "required": [
@@ -10460,6 +11130,93 @@
         }
       }
     },
+    "/v1/alerts": {
+      "get": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "list_account_alerts",
+        "summary": "List new alerts across monitors",
+        "description": "The account's delivered alerts across every monitor, newest first, sent after since (default 7 days ago). An alert is a tracker matching in one episode: it counts once, whatever its cadence (realtime, hourly or daily) and however many channels and recipients carried it. Each names its monitor, tracker, episode (video_id) and, when an instant delivery recorded them, the mentions (mention_ids). After a read, agent answers stop announcing the alerts it returned. Requires a user-scoped key.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only alerts sent after this instant (ISO 8601). Default: 7 days ago, as far back as the read goes. The note of an agent answer that announces new alerts names the since to pass."
+            },
+            "required": false,
+            "description": "Only alerts sent after this instant (ISO 8601). Default: 7 days ago, as far back as the read goes. The note of an agent answer that announces new alerts names the since to pass.",
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Alerts to return, newest first, 1 to 100. Default 25."
+            },
+            "required": false,
+            "description": "Alerts to return, newest first, 1 to 100. Default 25.",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAlertListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
     "/v1/monitors/{id}/entities": {
       "post": {
         "tags": [
@@ -10591,6 +11348,931 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MonitorAddEntitiesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict. idempotency_conflict means the Idempotency-Key was finalized with a different request intent.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/monitors/{id}/filters": {
+      "post": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "add_monitor_filter",
+        "summary": "Create a monitor filter",
+        "description": "Creates a filter in the monitor ({ filter, name? }) and returns its tracker (kind: filter), the filter as stored, its plain sentence and the plan it needs. When an analyzed episode matches, the monitor gets one alert for the episode listing every name that matched, charged as one alert; a webhook receives event filter_match. A show is sent as ent_... or as a YouTube channel id (UC...), stored as ent_.... Every filter needs Pro (a Pro trial counts), and a filter on ad reads (ad_read in a kind row) needs Pro+ because its alerts name sponsors; otherwise 403 feature_not_available with unlock.url. To follow names on any plan, add them to the monitor with POST /v1/monitors/{id}/entities. An ad read matches when a sponsor surface would show it, and an episode_count row on ad reads alone is the new sponsor alert: { field: \"episode_count\", op: \"eq\", value: 1, across: \"show\" } fires on a brand's first ad read on a show. A filter counts as one tracker against the plan. Pause, rename and delete it with PATCH and DELETE /v1/trackers/{id}; the filter itself cannot be edited. Requires the monitors:write and trackers:write scopes.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Monitor id."
+            },
+            "required": true,
+            "description": "Monitor id.",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "example": "8b2f6c3e-4d1a-4e7b-9c05-2f6a1b7d3e90",
+            "description": "One key per intent, 1 to 255 printable ASCII characters (0x21 to 0x7E); anything else is 400 invalid_idempotency_key. Keys are scoped to the account, credential and resource family. The same key and normalized method, path and body returns the committed response with Idempotency-Replayed: true. A changed intent within the same family returns 409 idempotency_conflict. Monitor and tracker families have independent namespaces. Secret recovery is limited as described by the operation."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "description": "The filter: { v: 1, subject, rows }. subject is { names: [\"ent_...\"] } (1 to 20 entity ids) or { types: [\"person\" | \"organization\" | \"product\" | \"topic\"] } (types need a show row). rows narrow it, each field at most once: { field: \"show\", op: \"in\", value: [show ids] } (1 to 25 shows, each ent_... or a YouTube channel id UC...) or { field: \"show\", op: \"in_list\", value: \"lst_...\" } (one of your lists from GET /v1/lists, read when each episode is checked, so a list edit applies from the next episode), { field: \"kind\", op: \"in\", value: [\"mention\" | \"appearance\" | \"ad_read\"] } (without a kind row, mentions and appearances), { field: \"paid\", op: \"is\", value: \"paid\" | \"organic\" } and { field: \"tone\", op: \"in\", value: [\"positive\" | \"neutral\" | \"negative\"] } (mentions only), and one count: { field: \"episode_count\", op: \"lte\" | \"eq\", value: 1 to 20, across: \"show\" | \"shows\" } or { field: \"episodes_in_window\", op: \"gte\", value: 2 to 20, days: 1 to 365 }; a count over several kinds counts an episode once. Every filter needs Pro, and ad_read needs Pro+."
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "The tracker's display name. Defaults to the filter's plain sentence."
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitorFilterResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict. idempotency_conflict means the Idempotency-Key was finalized with a different request intent.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/lists": {
+      "get": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "list_lists",
+        "summary": "List lists of shows",
+        "description": "Every list of shows on the account, oldest first, with its shows. A monitor filter points to a list with the show row { field: \"show\", op: \"in_list\", value: \"lst_...\" }. Single page, no pagination.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "create_list",
+        "summary": "Create a list of shows",
+        "description": "Creates a list ({ name, entity_ids }) or copies a template ({ from_template, name? }; GET /v1/lists/templates names them). A list holds at most 50 shows, each sent as ent_... or a YouTube channel id (UC...) and stored as the show's ent_ id. Every plan may create and edit lists; a filter that points to one needs Pro, as any filter with a show row does. Requires the monitors:write scope.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "example": "8b2f6c3e-4d1a-4e7b-9c05-2f6a1b7d3e90",
+            "description": "1 to 255 printable ASCII characters (0x21 to 0x7E); anything else is 400 invalid_idempotency_key. Persist a unique key and the exact request before sending a logical mutation. A retry returns its stored response with Idempotency-Replayed: true. A changed intent under a finalized key returns 409 idempotency_conflict. Keys belong to the authenticated owner, credential and mutation domain. Current authorization still applies. Receipts have no general 24-hour expiry; signing-secret recovery alone expires after 24 hours or when the secret is displaced."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "The list's name, 1 to 120 characters. Required unless from_template is sent; then it defaults to the template's name."
+                  },
+                  "entity_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?:ent_[1-9]\\d*|UC[A-Za-z0-9_-]{22})$"
+                    },
+                    "maxItems": 50,
+                    "description": "The shows, 0 to 50, each ent_... or a YouTube channel id (UC...), stored as the show's ent_ id. Duplicates count once."
+                  },
+                  "from_template": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A template id from GET /v1/lists/templates: the new list starts with the template's shows. Send it or entity_ids, not both."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "List created.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict. idempotency_conflict means the Idempotency-Key was finalized with a different request intent.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/lists/templates": {
+      "get": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "list_list_templates",
+        "summary": "List template ideas for lists",
+        "description": "Ready-made lists of shows to copy with POST /v1/lists { from_template: id }. A copy is the account's own list to edit. Single page, no pagination.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListTemplateListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/lists/{id}": {
+      "get": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "get_list",
+        "summary": "Get a list of shows",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "List id, lst_ and 32 hex digits."
+            },
+            "required": true,
+            "description": "List id, lst_ and 32 hex digits.",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "rename_list",
+        "summary": "Rename a list of shows",
+        "description": "Filters that point to the list name it in their next alert. Requires the monitors:write scope.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "List id, lst_ and 32 hex digits."
+            },
+            "required": true,
+            "description": "List id, lst_ and 32 hex digits.",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "example": "8b2f6c3e-4d1a-4e7b-9c05-2f6a1b7d3e90",
+            "description": "1 to 255 printable ASCII characters (0x21 to 0x7E); anything else is 400 invalid_idempotency_key. Persist a unique key and the exact request before sending a logical mutation. A retry returns its stored response with Idempotency-Replayed: true. A changed intent under a finalized key returns 409 idempotency_conflict. Keys belong to the authenticated owner, credential and mutation domain. Current authorization still applies. Receipts have no general 24-hour expiry; signing-secret recovery alone expires after 24 hours or when the secret is displaced."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "The new name, 1 to 120 characters. Filters that point to the list use it in their next alert."
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict. idempotency_conflict means the Idempotency-Key was finalized with a different request intent.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "delete_list",
+        "summary": "Delete a list of shows",
+        "description": "Deletes the list and its shows. While a monitor filter points to the list it stays, and the answer is 409 list_in_use naming each filter. Requires the monitors:write scope.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "List id, lst_ and 32 hex digits."
+            },
+            "required": true,
+            "description": "List id, lst_ and 32 hex digits.",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "example": "8b2f6c3e-4d1a-4e7b-9c05-2f6a1b7d3e90",
+            "description": "1 to 255 printable ASCII characters (0x21 to 0x7E); anything else is 400 invalid_idempotency_key. Persist a unique key and the exact request before sending a logical mutation. A retry returns its stored response with Idempotency-Replayed: true. A changed intent under a finalized key returns 409 idempotency_conflict. Keys belong to the authenticated owner, credential and mutation domain. Current authorization still applies. Receipts have no general 24-hour expiry; signing-secret recovery alone expires after 24 hours or when the secret is displaced."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict. idempotency_conflict means the Idempotency-Key was finalized with a different request intent. The route also answers 409 for a duplicate or a failed precondition, named in its description.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/lists/{id}/items": {
+      "post": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "add_list_items",
+        "summary": "Add shows to a list",
+        "description": "Adds 1 to 50 shows ({ entity_ids }). A show already on the list stays as it is. A list holds at most 50 shows; past that the answer is 400 list_limit_reached and nothing is added. Filters that point to the list take the change from the next episode. Requires the monitors:write scope.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "List id, lst_ and 32 hex digits."
+            },
+            "required": true,
+            "description": "List id, lst_ and 32 hex digits.",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "example": "8b2f6c3e-4d1a-4e7b-9c05-2f6a1b7d3e90",
+            "description": "1 to 255 printable ASCII characters (0x21 to 0x7E); anything else is 400 invalid_idempotency_key. Persist a unique key and the exact request before sending a logical mutation. A retry returns its stored response with Idempotency-Replayed: true. A changed intent under a finalized key returns 409 idempotency_conflict. Keys belong to the authenticated owner, credential and mutation domain. Current authorization still applies. Receipts have no general 24-hour expiry; signing-secret recovery alone expires after 24 hours or when the secret is displaced."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "entity_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?:ent_[1-9]\\d*|UC[A-Za-z0-9_-]{22})$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "1 to 50 shows to add, each ent_... or a YouTube channel id (UC...). A show already on the list stays as it is."
+                  }
+                },
+                "required": [
+                  "entity_ids"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict. idempotency_conflict means the Idempotency-Key was finalized with a different request intent.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/lists/{id}/items/{entity_id}": {
+      "delete": {
+        "tags": [
+          "Monitors"
+        ],
+        "operationId": "remove_list_item",
+        "summary": "Remove a show from a list",
+        "description": "Removing a show the list does not hold changes nothing and answers the list. Filters that point to the list take the change from the next episode. Requires the monitors:write scope.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "List id, lst_ and 32 hex digits."
+            },
+            "required": true,
+            "description": "List id, lst_ and 32 hex digits.",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The show to remove, ent_ and digits or its YouTube channel id (UC...)."
+            },
+            "required": true,
+            "description": "The show to remove, ent_ and digits or its YouTube channel id (UC...).",
+            "name": "entity_id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "example": "8b2f6c3e-4d1a-4e7b-9c05-2f6a1b7d3e90",
+            "description": "1 to 255 printable ASCII characters (0x21 to 0x7E); anything else is 400 invalid_idempotency_key. Persist a unique key and the exact request before sending a logical mutation. A retry returns its stored response with Idempotency-Replayed: true. A changed intent under a finalized key returns 409 idempotency_conflict. Keys belong to the authenticated owner, credential and mutation domain. Current authorization still applies. Receipts have no general 24-hour expiry; signing-secret recovery alone expires after 24 hours or when the secret is displaced."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse"
                 }
               }
             }

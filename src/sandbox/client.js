@@ -101,6 +101,10 @@ const PERSON_MATCH_MODES = new Set(['mentions', 'appearances', 'both']);
 /** The monitor fields POST /v1/monitors takes, by their /v1 names; PATCH also takes paused. */
 const MONITOR_FIELDS = ['name', 'notify_frequency', 'notify_emails', 'notify_slack', 'slack_integration_id', 'slack_channel_id', 'notify_webhook', 'webhook_url', 'digest_day', 'digest_time'];
 const MONITOR_UPDATE_FIELDS = [...MONITOR_FIELDS, 'paused'];
+/** POST /v1/monitors alone also takes trackers_needed: the trackers the monitor is made to hold, 1 to 90. */
+const MONITOR_CREATE_FIELDS = [...MONITOR_FIELDS, 'trackers_needed'];
+/** The distinct API notes one program records; the result keeps a few of them (apiNotes in src/output.ts). */
+const MAX_API_NOTES = 40;
 /** The entity types a monitor follows by exact name; org is accepted for organization. */
 const TRACKER_TYPES = new Set(['person', 'organization', 'org', 'product', 'topic', 'channel']);
 /** POST /v1/monitors/{id}/entities takes at most this many ids per call. */
@@ -118,6 +122,9 @@ function monitorFields(method, value, allowed) {
   if (fields.notify_frequency !== undefined && !FREQUENCIES.has(fields.notify_frequency)) {
     throw new ArcmiraError('notify_frequency is realtime (as it happens), hourly (an hourly digest) or daily (a daily digest).', 'invalid_request');
   }
+  if (fields.trackers_needed !== undefined && (!Number.isInteger(fields.trackers_needed) || fields.trackers_needed < 1 || fields.trackers_needed > MAX_ENTITY_IDS)) {
+    throw new ArcmiraError(`trackers_needed is a whole number from 1 to ${MAX_ENTITY_IDS}.`, 'invalid_request');
+  }
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
 }
 const SEARCH_KINDS = new Set(['sponsored', 'organic', 'mention']);
@@ -128,7 +135,25 @@ const SEARCH_KINDS = new Set(['sponsored', 'organic', 'mention']);
 export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCalls = 40, now = () => new Date(), sleep = (ms) => new Promise((done) => setTimeout(done, ms)), onCall, access = 'read', idempotencyKey = () => crypto.randomUUID() }) {
   const root = base.replace(/\/$/, '');
   const waitUntil = now().getTime() + MAX_WAIT_SECONDS * 1000;
-  const meter = { calls: 0, rate_limit: null, api_build: null };
+  const meter = { calls: 0, rate_limit: null, api_build: null, notes: [] };
+
+  /**
+   * Records what the API said about a read, whatever the program returns: the note of a 2xx or error body and any
+   * suggested_monitor beside it. A repeated note is recorded once; a suggested_monitor that comes with it joins it.
+   */
+  function remember(path, body) {
+    const note = [body?.note, body?.error?.note].find((text) => typeof text === 'string' && text.trim() !== '');
+    const suggested = body?.suggested_monitor;
+    const suggestion = suggested !== null && typeof suggested === 'object' && !Array.isArray(suggested) ? suggested : undefined;
+    if (note === undefined && suggestion === undefined) return;
+    const same = note === undefined ? undefined : meter.notes.find((kept) => kept.note === note);
+    if (same) {
+      if (suggestion && !same.suggested_monitor) same.suggested_monitor = suggestion;
+      return;
+    }
+    if (meter.notes.length >= MAX_API_NOTES) return;
+    meter.notes.push({ path, ...(note === undefined ? {} : { note }), ...(suggestion ? { suggested_monitor: suggestion } : {}) });
+  }
 
   /**
    * The parsed body and headers of one v1 request; a non-2xx answer throws ArcmiraError. A body
@@ -160,6 +185,7 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
     }
     meter.api_build = res.headers.get('x-arcmira-build') ?? meter.api_build;
     onCall?.({ method: send ? (send.method ?? 'POST') : 'GET', path, query, body: send?.body, status: res.status, ms: Date.now() - started });
+    remember(path, body);
     if (res.ok && body) return { body, headers: res.headers };
     const err = body?.error ?? {};
     throw new ArcmiraError(err.message ?? `HTTP ${res.status}`, err.code ?? 'http_error', {
@@ -338,6 +364,11 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
       if (channelId) return get(`/v1/channels/${needChannelId(channelId, 'channelId')}/coverage`);
       return get('/v1/me');
     },
+    async alerts(options) {
+      const { since, limit } = needOptions('alerts', options, 'arcmira.alerts({ since?, limit? })');
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) throw new ArcmiraError('limit is a whole number from 1 to 100.', 'invalid_request');
+      return get('/v1/alerts', { since: bound(since, 'since'), limit });
+    },
     integrations: {
       async slack() {
         return get('/v1/integrations/slack');
@@ -356,7 +387,7 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
         return get(`/v1/monitors/${needMonitorId(monitorId)}/alerts`, { limit });
       },
       async create(options) {
-        const fields = monitorFields('monitors.create', options, MONITOR_FIELDS);
+        const fields = monitorFields('monitors.create', options, MONITOR_CREATE_FIELDS);
         if (typeof fields.name !== 'string' || fields.name.trim() === '') throw new ArcmiraError('arcmira.monitors.create needs name, 1 to 100 characters.', 'invalid_request');
         if (fields.notify_frequency === undefined) throw new ArcmiraError('arcmira.monitors.create needs notify_frequency: realtime, hourly or daily.', 'invalid_request');
         return write('monitors.create', '/v1/monitors', fields);

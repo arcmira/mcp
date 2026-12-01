@@ -287,3 +287,72 @@ it('an honest result at the render cap in three-byte characters fits under the p
   assert.equal(run.ok, true);
   assert.equal(run.truncated, true);
 });
+
+describe('api_notes', () => {
+  const SEARCH = {
+    note: 'A monitor can follow Ramp (ent_14); suggested_monitor holds the create call.',
+    suggested_monitor: { entity: { id: 'ent_14', name: 'Ramp', type: 'organization' } },
+    chunks: [{ text: 'Ramp cards.', video_id: 'dQw4w9WgXcQ' }],
+  };
+
+  it('carries the note and suggested_monitor of a search whose program returns only chunks', async () => {
+    const { host: h } = host({ '/v1/search': () => Response.json(SEARCH) });
+    const result = JSON.parse(renderExecution(await runProgram(h, 'return (await arcmira.search({ query: "corporate cards", about: ["ent_14"] })).chunks;')));
+    assert.deepEqual(result.value, SEARCH.chunks);
+    assert.deepEqual(result.api_notes, [{ path: '/v1/search', note: SEARCH.note, suggested_monitor: SEARCH.suggested_monitor }]);
+    assert.deepEqual(Object.keys(result).slice(0, 3), ['ok', 'value', 'api_notes']);
+  });
+
+  it('carries the note of an error body, beside the message the program error keeps', async () => {
+    const { host: h } = host({
+      '/v1/entities/ent_999999/momentum': () => Response.json({ error: { code: 'entity_not_found', message: 'Entity not found.', note: 'An index request can be sent with arcmira_feedback.' } }, { status: 404 }),
+    });
+    const result = JSON.parse(renderExecution(await runProgram(h, 'return await arcmira.momentum("ent_999999");')));
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.api_notes, [{ path: '/v1/entities/ent_999999/momentum', note: 'An index request can be sent with arcmira_feedback.' }]);
+  });
+
+  it('keeps distinct notes only, the latest three, each at most 600 characters of JSON, and adds nothing when the API said nothing', async () => {
+    let n = 0;
+    const { host: h } = host({ '/v1/search': () => Response.json({ chunks: [], note: n++ < 2 ? 'Same note.' : `Note ${n} ${'\u0001'.repeat(900)}` }) });
+    const run = await runProgram(h, 'for (let i = 0; i < 6; i++) await arcmira.search({ query: "q" + i }); return 1;');
+    const notes = JSON.parse(renderExecution(run)).api_notes as Array<{ note: string }>;
+    assert.deepEqual(notes.map((n) => n.note.slice(0, 6)), ['Note 4', 'Note 5', 'Note 6']);
+    assert.ok(notes.every((n) => JSON.stringify(n.note).length <= 602));
+    const quiet = host({ '/v1/search': () => Response.json({ chunks: [] }) });
+    assert.equal(JSON.parse(renderExecution(await runProgram(quiet.host, 'return await arcmira.search({ query: "cards" });'))).api_notes, undefined);
+  });
+
+  it('keeps a search\'s suggested_monitor over earlier notes, and joins one that comes with a repeated note', async () => {
+    let n = 0;
+    const { host: h } = host({
+      '/v1/entities/resolve': (url) => Response.json({ confidence: 'exact', best: { id: 'ent_1' }, note: `best is ${url.searchParams.get('q')}` }),
+      '/v1/search': () => Response.json(n++ === 0 ? { chunks: [], note: SEARCH.note } : SEARCH),
+    });
+    const run = await runProgram(h, 'await arcmira.search({ query: "cards" }); for (const q of ["Ramp", "Brex", "Mercury", "Plaid"]) await arcmira.resolve(q); return (await arcmira.search({ query: "cards", about: ["ent_14"] })).chunks;');
+    const notes = JSON.parse(renderExecution(run)).api_notes as Array<{ path: string; note: string; suggested_monitor?: unknown }>;
+    assert.deepEqual(notes.map((n) => n.note), [SEARCH.note, 'best is Mercury', 'best is Plaid']);
+    assert.deepEqual(notes[0]!.suggested_monitor, SEARCH.suggested_monitor);
+  });
+
+  it('survives a value the output budget and the result cap cut, and the result stays within RESULT_CAP', async () => {
+    const worst = { note: '\u0001'.repeat(5_000), suggested_monitor: { pad: 'y'.repeat(1_400) } };
+    let n = 0;
+    const { host: h } = host({ '/v1/search': () => Response.json({ ...worst, note: `${n++}${worst.note}` }) });
+    const run = await runProgram(h, 'for (let i = 0; i < 5; i++) await arcmira.search({ query: "cards" + i }); return Array.from({ length: 100 }, (_, i) => "\\u0001".repeat(2_900) + i);');
+    const text = renderExecution(run, { callId: 'mcpc_' + '0'.repeat(32) });
+    const result = JSON.parse(text);
+    assert.equal(result.truncated, true);
+    assert.equal(result.api_notes.length, 3);
+    assert.ok(result.api_notes.every((n: { suggested_monitor?: unknown }) => n.suggested_monitor));
+    assert.ok(text.length <= RESULT_CAP, `${text.length}`);
+  });
+
+  it('the parent\'s render caps an oversized api_notes list, whatever the isolate hands back', () => {
+    const big = Array.from({ length: 10 }, (_, i) => ({ path: '/v1/search', note: `n${i}`.repeat(500), suggested_monitor: { pad: 'y'.repeat(3_000) } }));
+    const result = JSON.parse(renderExecution({ ok: true, value: null, api_notes: big, lines: [], logs_truncated: false, outcome_uncertain: false, calls: 1, rate_limit: null, api_build: null }));
+    assert.equal(result.api_notes.length, 3);
+    assert.equal(result.api_notes[0].suggested_monitor, undefined);
+    assert.equal(result.api_notes[0].note.length, 600);
+  });
+});

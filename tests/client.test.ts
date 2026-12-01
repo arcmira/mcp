@@ -403,3 +403,43 @@ describe('the reference notes', () => {
     assert.equal(arcmira.daysAgo(7), '2026-09-23');
   });
 });
+
+describe('the account alerts read and trackers_needed', () => {
+  it('alerts reads GET /v1/alerts with since and limit, and refuses a bad since or limit before a call', async () => {
+    const { urls, fetch } = recording({ since: '2026-11-24T10:00:00.000Z', alerts: [], has_more: false });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+    await arcmira.alerts();
+    await arcmira.alerts({ since: '2026-11-24T10:00:00.000Z', limit: 50 });
+    assert.deepEqual(urls.map((u) => [u.pathname, Object.fromEntries(u.searchParams)]), [
+      ['/v1/alerts', {}],
+      ['/v1/alerts', { since: '2026-11-24T10:00:00.000Z', limit: '50' }],
+    ]);
+    await assert.rejects(arcmira.alerts({ since: 'last week' }), (e: Error & { code: string }) => e.code === 'invalid_date');
+    await assert.rejects(arcmira.alerts({ limit: 101 }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    await assert.rejects(arcmira.alerts({ monitorId: 'mon_1' }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    assert.equal(urls.length, 2);
+  });
+
+  it('monitors.create sends trackers_needed from 1 to 90, and update never takes it', async () => {
+    const bodies: unknown[] = [];
+    const fetch = async (_input: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ monitor: { id: 'mon_1' } });
+    };
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch, access: 'write' });
+    const monitors = arcmira.monitors as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await monitors.create({ name: 'Ramp', notify_frequency: 'realtime', trackers_needed: 1 });
+    assert.deepEqual(bodies, [{ name: 'Ramp', notify_frequency: 'realtime', trackers_needed: 1 }]);
+    for (const trackers_needed of [0, 91, 1.5, '1']) await assert.rejects(monitors.create({ name: 'A', notify_frequency: 'daily', trackers_needed }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    await assert.rejects(monitors.update('mon_1', { trackers_needed: 1 }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    assert.equal(bodies.length, 1);
+  });
+
+  it('a tracker_limit_reached refusal keeps its unlock, and a body with no note adds none', async () => {
+    const fetch = async () => Response.json({ error: { code: 'tracker_limit_reached', message: 'Your plan holds 5 trackers.', unlock: { tier: 'pro', url: 'https://arcmira.com/pricing' } } }, { status: 403 });
+    const { arcmira, meter } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch, access: 'write' });
+    const monitors = arcmira.monitors as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await assert.rejects(monitors.create({ name: 'Ramp', notify_frequency: 'realtime', trackers_needed: 1 }), (e: Error & { code: string; unlock?: { tier: string } }) => e.code === 'tracker_limit_reached' && e.unlock?.tier === 'pro');
+    assert.deepEqual((meter as unknown as { notes: unknown[] }).notes, []);
+  });
+});
