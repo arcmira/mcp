@@ -117,10 +117,11 @@ describe('tokenIsLive', () => {
 });
 
 /** One initialize handshake through the Worker's fetch, the way a host opens the connection. */
-function initialize(key: string | null, upstream: (url: URL) => Response): Promise<Response> {
+function initialize(key: string | null, upstream: (url: URL, init: RequestInit) => Response, extra: Record<string, string> = {}): Promise<Response> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
+    ...extra,
   };
   if (key !== null) headers.authorization = `Bearer ${key}`;
   const request = new Request('https://mcp.arcmira.com/mcp', {
@@ -201,6 +202,18 @@ describe('the handshake checks the account key', () => {
     await initialize('arc_sk_cached', upstream);
     await initialize('arc_sk_cached', upstream);
     assert.equal(asks, 1);
+  });
+
+  it('names the host on the key check: the x-arcmira-client header, else the user agent token, else nothing', async () => {
+    const seen: Array<string | null> = [];
+    const upstream = (url: URL, init: RequestInit) => {
+      if (url.pathname === '/v1/me') seen.push(new Headers(init.headers).get('x-arcmira-client'));
+      return Response.json({ id: 'usr_3' });
+    };
+    await initialize('arc_sk_named_one', upstream, { 'user-agent': 'arcmira-provider/hermes (python)' });
+    await initialize('arc_sk_named_two', upstream, { 'user-agent': 'arcmira-provider/hermes', 'x-arcmira-client': 'hermes-agent/0.23.4' });
+    await initialize('arc_sk_named_three', upstream);
+    assert.deepEqual(seen, ['arcmira-provider/hermes', 'hermes-agent/0.23.4', null]);
   });
 
   it('lets an over-quota key through, so the first tool call renders the real gate', async () => {

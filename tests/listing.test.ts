@@ -120,7 +120,7 @@ describe('the source tag stays on the address through sign-in', () => {
 async function send(
   path: string,
   message: unknown,
-  options: { key: string | null; upstream: (url: URL) => Response; headers?: Record<string, string>; env?: Record<string, unknown>; body?: ReadableStream<Uint8Array> },
+  options: { key: string | null; upstream: (url: URL, init?: RequestInit) => Response; headers?: Record<string, string>; env?: Record<string, unknown>; body?: ReadableStream<Uint8Array> },
 ): Promise<{ response: Response; lines: Array<Record<string, unknown>> }> {
   const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...options.headers };
   if (options.key !== null) headers.authorization = `Bearer ${options.key}`;
@@ -283,5 +283,33 @@ describe('hostLoadLines', () => {
     }
     assert.equal(hostLoadLines({ method: 'initialize', params: { clientInfo: { name: 'n'.repeat(300) } } }, context)[0]!.client?.length, 120);
     assert.equal(hostLoadLines(TOOLS_LIST, { ...context, client: 'h'.repeat(300) })[0]!.client?.length, 120);
+  });
+});
+
+describe('a tool call names its host to the API when the request carried no handshake', () => {
+  const CALL = { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'arcmira_youtube_search', arguments: SEARCH } };
+  function clients(seen: Array<{ route: string; client: string | null }>) {
+    return (url: URL, init?: RequestInit): Response => {
+      seen.push({ route: `${init?.method ?? 'GET'} ${url.pathname}`, client: new Headers(init?.headers).get('x-arcmira-client') });
+      if (url.pathname === TOOL_CALLS_PATH) return new Response(null, { status: 202 });
+      return Response.json({ best: { id: 'ent_14', name: 'TBPN', youtube_channel_id: TBPN }, chunks: [], state: 'ready', lines: [], account: { id: 'acc_1' } });
+    };
+  }
+
+  it('from the first token of its user agent', async () => {
+    const seen: Array<{ route: string; client: string | null }> = [];
+    const { response } = await send('/mcp', CALL, { key: 'arc_sk_ua_fallback_one', upstream: clients(seen), headers: { 'user-agent': 'codex-mcp-client/0.171.0 (Mac OS)' } });
+    assert.equal(response.status, 200);
+    const reads = seen.filter((request) => request.route !== RECORD);
+    assert.ok(reads.some((request) => request.route === 'GET /v1/search'), JSON.stringify(seen));
+    for (const request of reads) assert.equal(request.client, 'codex-mcp-client/0.171.0', request.route);
+  });
+
+  it('from x-arcmira-client ahead of the user agent', async () => {
+    const seen: Array<{ route: string; client: string | null }> = [];
+    await send('/mcp', CALL, { key: 'arc_sk_ua_fallback_two', upstream: clients(seen), headers: { 'user-agent': 'node', 'x-arcmira-client': 'hermes-agent/0.23.4' } });
+    const reads = seen.filter((request) => request.route !== RECORD);
+    assert.ok(reads.length > 1);
+    for (const request of reads) assert.equal(request.client, 'hermes-agent/0.23.4', request.route);
   });
 });

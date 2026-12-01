@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.26: every API request names the host
+
+The server sent the host's name to the API as `x-arcmira-client` only when the request held the MCP handshake. A tool call that came in a later request, and the key check every request starts with, named no host.
+
+- The key check (`GET /v1/me`) sends `x-arcmira-client`: the host's own `x-arcmira-client` header, else the first token of its user agent, `codex-mcp-client/0.171.0` from `codex-mcp-client/0.171.0 (Mac OS)`.
+- A plain tool's API requests fall back to the same value when the request held no handshake. A program's requests already did for the header, and now also for the user agent.
+- The handshake's `clientInfo` still comes first whenever the request carries it.
+- Tools, results and the server instructions are unchanged. There are still six tools.
+
 ## 0.10.25: execute results carry what the API said
 
 A program's result showed an API `note` only when the program returned it, and most programs return only the fields the answer needs. This follows the API change of 2026-12-01 that added `suggested_monitor` to search answers, `GET /v1/alerts`, and `trackers_needed` on `POST /v1/monitors`.
