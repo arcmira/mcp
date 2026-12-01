@@ -29,6 +29,8 @@ const NO_SRC = new Set([
   'quote_transcription',
   'list_monitors',
   'list_monitor_trackers',
+  'list_monitor_alerts',
+  'list_account_alerts',
   'create_monitor',
   'update_monitor',
   'add_monitor_trackers',
@@ -88,6 +90,8 @@ for (const [path, method] of [
   ['/v1/monitors', 'post'],
   ['/v1/monitors/{id}', 'patch'],
   ['/v1/monitors/{id}/trackers', 'get'],
+  ['/v1/monitors/{id}/alerts', 'get'],
+  ['/v1/alerts', 'get'],
   ['/v1/monitors/{id}/entities', 'post'],
   ['/v1/monitors/{id}/trackers', 'post'],
   ['/v1/integrations/slack', 'get'],
@@ -253,7 +257,10 @@ const SAMPLE_CALLS: Record<string, (a: Arcmira) => Promise<unknown>> = {
       webhook_url: 'https://example.com/hook',
       digest_day: 'monday',
       digest_time: '09:00',
+      trackers_needed: 1,
     }),
+  monitors_alerts: (a) => (a.monitors as unknown as Arcmira).alerts('mon_1', { limit: 50 }),
+  alerts: (a) => a.alerts({ since: '2026-11-24T10:00:00.000Z', limit: 25 }),
   monitors_update: (a) => (a.monitors as unknown as Arcmira).update('mon_1', { paused: true, notify_frequency: 'hourly' }),
   monitors_addName: (a) =>
     (a.monitors as unknown as Arcmira).addName('mon_1', [

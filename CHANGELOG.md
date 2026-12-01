@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.25: execute results carry what the API said
+
+A program's result showed an API `note` only when the program returned it, and most programs return only the fields the answer needs. This follows the API change of 2026-12-01 that added `suggested_monitor` to search answers, `GET /v1/alerts`, and `trackers_needed` on `POST /v1/monitors`.
+
+- `arcmira_execute_read` and `arcmira_execute_write` results carry `api_notes` after `value` or `error`, whatever the program returns: for each API read that answered with a `note` or a `suggested_monitor`, its `path`, its `note` and its `suggested_monitor`. An error body's note is kept too, when the API sends one. A note repeated by later reads appears once. At most three notes: those with a `suggested_monitor` first, then the latest. Each note is cut to 600 characters of JSON. A `suggested_monitor` over 1,500 characters of JSON is left out, and its note stays. `api_notes` sits outside the 12,000-character output budget, and a result cut to fit `RESULT_CAP` keeps it. A result whose reads carried no note has no `api_notes`.
+- `arcmira.alerts({ since?, limit? })` reads `GET /v1/alerts`: the alerts delivered across all of the account's monitors, newest first, sent after `since` (default 7 days ago), `limit` 1 to 100.
+- `arcmira.monitors.create` takes `trackers_needed`, 1 to 90. When the plan has fewer free trackers, the create throws `tracker_limit_reached` with `unlock` and makes no monitor. `monitors.update` does not take it.
+- On `/mcp`, `arcmira_youtube_search` keeps the API's `suggested_monitor`: the create call and the attach call for a monitor on the search's one subject, and a `web_url`. `/mcp/apps` has no write tool and leaves it out.
+- `arcmira_describe` documents `arcmira.alerts`, `trackers_needed`, `suggested_monitor` on `search` and how its two calls map to `monitors.create` and `monitors.addEntities` or `addName`, and `api_notes`. The `arcmira_execute_read` description names `api_notes` in its output order. The server instructions and the skills are unchanged.
+- The manifest check replays `monitors.alerts` and `alerts` and checks `trackers_needed` against the API document. The reviewed copy of that document in `tests/fixtures/openapi.json` is the one the API served on 2026-12-01.
+- There are still six tools.
+
 ## 0.10.24: the search reference says the order
 
 - The `search` reference has a third note: "Chunks are ranked by relevance to query, not by date. For recent passages, pass after, for example arcmira.daysAgo(7). For the newest mentions of a person or brand, call mentions, which lists rows newest first."

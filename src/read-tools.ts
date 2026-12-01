@@ -63,6 +63,7 @@ const SearchBody = z.object({
   window: z.unknown().optional(),
   as_of: z.string().nullish(),
   note: z.string().nullish(),
+  suggested_monitor: z.record(z.string(), z.unknown()).nullish(),
   search_index: z.object({ state: z.string() }).passthrough().optional(),
   freshness: z.unknown().optional(),
   unlock: z.unknown().optional(),
@@ -78,7 +79,7 @@ const refs = (rows: z.output<typeof NamedRef>[] | undefined) => (rows?.length ? 
 
 /** One passage per result: its lines with the speaker labels the API put on them, and where it plays. */
 function searchAnswer(body: z.output<typeof SearchBody>, surface: Surface): Record<string, unknown> {
-  const { chunks, window, as_of, note, search_index, freshness, unlock, access } = body;
+  const { chunks, window, as_of, note, suggested_monitor, search_index, freshness, unlock, access } = body;
   return defined({
     results: chunks.map((chunk) =>
       defined({
@@ -99,6 +100,7 @@ function searchAnswer(body: z.output<typeof SearchBody>, surface: Surface): Reco
       window,
       as_of,
       note,
+      suggested_monitor,
       search_index: search_index?.state === 'live' ? undefined : search_index,
       freshness,
       unlock,

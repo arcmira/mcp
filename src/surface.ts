@@ -81,6 +81,8 @@ export interface SearchMetaInput {
   window: unknown;
   as_of: string | null | undefined;
   note: string | null | undefined;
+  /** The create and attach calls for a monitor on the search's one subject, which the API sends to a key that can write monitors. */
+  suggested_monitor: Record<string, unknown> | null | undefined;
   search_index: Record<string, unknown> | undefined;
   freshness: unknown;
   unlock: unknown;
@@ -143,10 +145,11 @@ export const PROGRAM_SURFACE: Surface = {
   error: (error) => error,
   known: (body) => record(body),
   refusal: errorResult,
-  searchMeta: ({ window, as_of, note, search_index, freshness, unlock, access }) => ({
+  searchMeta: ({ window, as_of, note, suggested_monitor, search_index, freshness, unlock, access }) => ({
     window,
     as_of,
     note: note || undefined,
+    suggested_monitor: suggested_monitor ?? undefined,
     search_index,
     freshness,
     unlock,

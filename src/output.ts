@@ -7,6 +7,65 @@ const STRING_CAP = 3_000;
 const ARRAY_CAP = 100;
 const CUT_LIMIT = 5;
 const count = (n: number) => n.toLocaleString("en-US");
+/** api_notes keeps at most this many distinct notes, each at most API_NOTE_CAP characters of JSON. */
+export const API_NOTE_LIMIT = 3;
+const API_NOTE_CAP = 600;
+const PATH_CAP = 120;
+/** A suggested_monitor whose JSON runs longer than this is left out; the note beside it stays. */
+const SUGGESTION_CAP = 1_500;
+
+/** What the API said about one read of a program: the route, its note and any suggested_monitor. */
+export interface ApiNote {
+  path: string;
+  note?: string;
+  suggested_monitor?: Record<string, unknown>;
+}
+
+/** `text` cut so its JSON string, quotes aside, is at most `cap` characters: an escaped character can cost six. */
+function capped(text: string, cap: number): string {
+  let cut = text.slice(0, cap);
+  for (let over = JSON.stringify(cut).length - 2 - cap; over > 0; over = JSON.stringify(cut).length - 2 - cap)
+    cut = cut.slice(0, cut.length - Math.ceil(over / 6));
+  return cut;
+}
+
+/**
+ * The API notes a result carries, in the order the API sent them: distinct, capped in count and size, and kept apart
+ * from the output budget. Past API_NOTE_LIMIT, notes with a suggested_monitor stay first, then the latest.
+ */
+export function apiNotes(raw: unknown): ApiNote[] {
+  if (!Array.isArray(raw)) return [];
+  const notes: ApiNote[] = [];
+  for (const item of raw.slice(0, 100)) {
+    if (item === null || typeof item !== "object") continue;
+    const { path, note, suggested_monitor } = item as Record<string, unknown>;
+    const text = typeof note === "string" && note.trim() !== "" ? capped(note, API_NOTE_CAP) : undefined;
+    const suggestion =
+      suggested_monitor !== null &&
+      typeof suggested_monitor === "object" &&
+      !Array.isArray(suggested_monitor) &&
+      JSON.stringify(suggested_monitor).length <= SUGGESTION_CAP
+        ? (suggested_monitor as Record<string, unknown>)
+        : undefined;
+    if (text === undefined && suggestion === undefined) continue;
+    const same = text === undefined ? undefined : notes.find((kept) => kept.note === text);
+    if (same) {
+      if (suggestion && !same.suggested_monitor) same.suggested_monitor = suggestion;
+      continue;
+    }
+    notes.push({
+      path: typeof path === "string" ? capped(path, PATH_CAP) : "",
+      ...(text === undefined ? {} : { note: text }),
+      ...(suggestion ? { suggested_monitor: suggestion } : {}),
+    });
+  }
+  if (notes.length <= API_NOTE_LIMIT) return notes;
+  const suggestions = notes.filter((n) => n.suggested_monitor).slice(-API_NOTE_LIMIT);
+  const room = API_NOTE_LIMIT - suggestions.length;
+  const latest = room > 0 ? notes.filter((n) => !n.suggested_monitor).slice(-room) : [];
+  const kept = new Set([...suggestions, ...latest]);
+  return notes.filter((n) => kept.has(n));
+}
 /** What execute promises about its output, written from the caps renderExecution applies. */
 export const OUTPUT_LIMITS = `${count(OUTPUT_BUDGET)} characters of output in total, ${count(STRING_CAP)} per string, and ${count(ARRAY_CAP)} items per array`;
 
@@ -132,9 +191,12 @@ export function renderExecution(execution: Execution, options: { callId?: string
   const outcome = execution.ok
     ? { value: bounded(execution.value, 0, "value") }
     : { error: bounded(execution.error, 0, "error") };
+  // Outside the output budget, so a large value never cuts what the API said; the RESULT_CAP fallback keeps it too.
+  const notes = apiNotes(execution.api_notes);
   const envelope: Record<string, unknown> = {
     ok: execution.ok,
     ...outcome,
+    ...(notes.length ? { api_notes: notes } : {}),
     calls: execution.calls,
     ...(execution.calls_started === undefined ? {} : { calls_started: execution.calls_started, in_flight: execution.in_flight }),
     outcome_uncertain: execution.outcome_uncertain,

@@ -23,6 +23,8 @@ const fields = {
   truncated_arrays: z.array(z.object({ path: z.string(), returned: z.number().int(), total: z.number().int() })).optional(),
   calls_started: z.number().int().nonnegative().optional(),
   in_flight: z.number().int().nonnegative().optional(),
+  /** What the API said about the program's reads (note, suggested_monitor), whatever the program returned. renderExecution caps it. */
+  api_notes: z.array(z.unknown()).optional(),
   /** `METHOD /v1/path` for each API call the program started, in order. Read from the sandbox header, never the body. */
   routes: z.array(z.string()).optional(),
 };
@@ -94,7 +96,7 @@ export default {
         Object.defineProperty(scope, 'fetch', { value: meteredFetch, writable: true, configurable: true });
     }
     globalThis.fetch = meteredFetch;
-    const { arcmira } = createArcmira({ base: env.API_BASE, maxCalls: ${MAX_CALLS}, access: env.ACCESS === 'write' ? 'write' : 'read' });
+    const { arcmira, meter: said } = createArcmira({ base: env.API_BASE, maxCalls: ${MAX_CALLS}, access: env.ACCESS === 'write' ? 'write' : 'read' });
     const finish = execution => {
       execution.calls_started = meter.calls;
       execution.in_flight = meter.calls - meter.completed;
@@ -118,11 +120,11 @@ export default {
     try {
       const { default: userProgram } = await import('./user.js');
       const value = await userProgram(arcmira, ArcmiraError, console);
-      return finish({ ok: true, value: value === undefined ? null : value, lines, logs_truncated, outcome_uncertain: false, ...meter });
+      return finish({ ok: true, value: value === undefined ? null : value, api_notes: said.notes, lines, logs_truncated, outcome_uncertain: false, ...meter });
     } catch (error) {
       const e = error instanceof Error ? error : new Error(String(error));
       const { name, message, code, status, unlock, gate, param, retry_after_seconds, retry_after, doc_url, request_id, quote, limit } = e;
-      return finish({ ok: false, error: { name, code: code ?? (name === 'SyntaxError' ? 'syntax_error' : 'program_error'), message: name === 'SyntaxError' ? message + '. Code runs as the body of an async function; import and export are not supported.' : message, status, unlock, gate, param, retry_after_seconds, retry_after, doc_url, request_id, quote, limit }, lines, logs_truncated, outcome_uncertain: false, ...meter });
+      return finish({ ok: false, error: { name, code: code ?? (name === 'SyntaxError' ? 'syntax_error' : 'program_error'), message: name === 'SyntaxError' ? message + '. Code runs as the body of an async function; import and export are not supported.' : message, status, unlock, gate, param, retry_after_seconds, retry_after, doc_url, request_id, quote, limit }, api_notes: said.notes, lines, logs_truncated, outcome_uncertain: false, ...meter });
     }
   },
 };`;
