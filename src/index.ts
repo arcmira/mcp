@@ -112,9 +112,12 @@ export default {
       // The source tag on a listing's copy of the address. It rides to the API on every call and back to the host in the sign-in challenge.
       const listing = listingOf(url);
       if (key === null) return challenge(url.origin, 'no_credential', surface.path, listing);
+      // The host as the API hears it: the x-arcmira-client header, else the first token of its user agent. A
+      // tool call names it from the handshake's clientInfo when this request carried the handshake.
+      const client = request.headers.get(CLIENT_HEADER) ?? agentToken(request.headers.get('user-agent'));
       let failure;
       try {
-        failure = isOAuthBearer(key) ? ((await tokenIsLive(key, env)) ? null : 'invalid') : await keyFailure(key, env);
+        failure = isOAuthBearer(key) ? ((await tokenIsLive(key, env)) ? null : 'invalid') : await keyFailure(key, env, client);
       } catch (error) {
         if (!(error instanceof AuthUnavailable)) throw error;
         return Response.json(
@@ -144,10 +147,9 @@ export default {
       // The retired names were /mcp tools; /mcp/apps never served them.
       const retired = surface.path === MCP_PATH ? retiredCall(await message) : null;
       if (retired !== null) return retired;
-      const client = request.headers.get(CLIENT_HEADER);
       const deploy = env.CF_VERSION_METADATA?.id ?? null;
       const record = toolCallRecorder(env, ctx, request, key);
-      const response = await createMcpHandler(() => createServer({ api: (call) => createApiClient(env, key, call, listing), sandbox: sandboxFor(env, ctx, key, client, listing), record }, deploy, surface), {
+      const response = await createMcpHandler(() => createServer({ api: (call) => createApiClient(env, key, { ...call, client: call.client ?? client }, listing), sandbox: sandboxFor(env, ctx, key, client, listing), record }, deploy, surface), {
         route: surface.path,
         allowedOriginHostnames: BROWSER_ORIGINS,
       })(inbound, env, ctx);
@@ -157,7 +159,7 @@ export default {
       if (response.ok) {
         try {
           const owner = ownerOf(key) ?? { account_id: null, user_id: null, oauth_client_id: null };
-          const context = { ...owner, client, agent: agentToken(request.headers.get('user-agent')), release: pkg.version, deploy, path: surface.path, listing };
+          const context = { ...owner, client: request.headers.get(CLIENT_HEADER), agent: agentToken(request.headers.get('user-agent')), release: pkg.version, deploy, path: surface.path, listing };
           ctx.waitUntil(
             message
               .then((body) => {

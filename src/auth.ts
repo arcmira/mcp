@@ -1,4 +1,4 @@
-import { DEFAULT_API_BASE, LISTING_PARAM, SRC, USER_AGENT, noKeyError, type CredentialFailure, type Env } from './api.ts';
+import { CLIENT_HEADER, DEFAULT_API_BASE, LISTING_PARAM, SRC, USER_AGENT, noKeyError, type CredentialFailure, type Env } from './api.ts';
 import { MCP_PATH } from './server.ts';
 import { APPS_SURFACE, PROGRAM_SURFACE } from './surface.ts';
 
@@ -172,9 +172,10 @@ const liveKeys = new Map<string, Live>();
 /**
  * Null for a key v1 serves, otherwise why it refused: v1's own `error.reason` when the 401 carries
  * one, `invalid` when it does not. A network failure or a non-401 error is not a verdict on the
- * key and passes it through to the first tool call.
+ * key and passes it through to the first tool call. `client` names the host to the API as
+ * x-arcmira-client, so the API can attribute the check like any call.
  */
-export async function keyFailure(key: string, env: Env, now = Date.now()): Promise<CredentialFailure | null> {
+export async function keyFailure(key: string, env: Env, client: string | null = null, now = Date.now()): Promise<CredentialFailure | null> {
   const cached = liveKeys.get(key);
   if (cached !== undefined && cached.until > now) return null;
   liveKeys.delete(key);
@@ -185,6 +186,7 @@ export async function keyFailure(key: string, env: Env, now = Date.now()): Promi
       authorization: `Bearer ${key}`,
       accept: 'application/json',
       'user-agent': USER_AGENT,
+      ...(client ? { [CLIENT_HEADER]: client.slice(0, 120) } : {}),
     },
   }).catch(() => {
     throw new AuthUnavailable(503, null);
