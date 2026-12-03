@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.27: the skills are served over MCP
+
+Claude Code v2.1.331 and later, and claude.ai, list skills that an MCP server serves through the skills extension (`io.modelcontextprotocol/skills`). The plugin's eleven skills now reach a host that connects to `/mcp`, with no plugin install.
+
+- `/mcp` declares `resources` and the `io.modelcontextprotocol/skills` extension. `skills/list` returns one entry for each skill: its `skill://<name>/SKILL.md` address, its frontmatter, and the address, SHA-256 digest and size of `SKILL.md` and of every file under its `references/` folder. `skills/get` returns one entry, and an unknown address is an invalid-params error.
+- `resources/read` serves each file at `skill://<name>/<path>` as `text/markdown`. The digest and size are of the text it returns. An unknown file is an invalid-params error. The files are not in `resources/list`.
+- `skills/list` and `skills/get` results carry `ttlMs` of one hour and `cacheScope` `public`. On a 2026-07-28 connection a skill read carries them too.
+- `/mcp/apps` declares neither and serves no skills.
+- The Claude Code plugin already loads these skills from its files, so its manifest now declares the plugin's server with the same address and the header `x-arcmira-skills: files`, and the server answers that request with tools only. Claude Code lists each skill once and keeps the same sign-in. Codex, Cursor and Gemini read `.mcp.json`, which is unchanged.
+- `scripts/build-skill.ts` writes `src/generated/mcp-skills.json` from the strings it writes to the plugin, and `pnpm skill:check` fails when it drifts. A test fails when a skill file holds the package version, because a host that approves a skill binds the approval to its digest.
+- The server writes one request-log line for `server/discover`, and for each `skills/list`, `skills/get` and skill file read it serves, with the address on the last. A refused skill request and a read of any other resource write none. A 2026-07-28 request's host name now comes from its `_meta`. The README's "What we log" section lists the fields.
+- `pnpm smoke:skills` checks a deployed server's skills against the checkout, and `pnpm e2e:claude-code` checks that a real Claude Code lists them and loads one. The README's "Skills over MCP" section says what each covers.
+- The plugin's skills are unchanged, and stay for hosts without the extension. Tools, results and the server instructions are unchanged. There are still six tools.
+
 ## 0.10.26: every API request names the host
 
 The server sent the host's name to the API as `x-arcmira-client` only when the request held the MCP handshake. A tool call that came in a later request, and the key check every request starts with, named no host.

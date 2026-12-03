@@ -1,6 +1,6 @@
 {
   "name": "@arcmira/mcp",
-  "version": "0.10.26",
+  "version": "0.10.27",
   "description": "YouTube transcript search and monitoring for your AI: exact quotes, full transcripts and speakers.",
   "keywords": [
     "mcp",
@@ -42,6 +42,8 @@
     "identity:check": "bash scripts/check-commit-identity.sh",
     "skill:build": "node --experimental-strip-types scripts/build-skill.ts",
     "skill:check": "node --experimental-strip-types scripts/build-skill.ts --check",
+    "smoke:skills": "node --experimental-strip-types scripts/smoke-skills.ts",
+    "e2e:claude-code": "node --experimental-strip-types scripts/claude-code-skills.ts",
     "sandbox:build": "node --experimental-strip-types scripts/build-sandbox.ts",
     "sandbox:check": "node --experimental-strip-types scripts/build-sandbox.ts --check"
   },

@@ -119,7 +119,7 @@ The 401 body carries that signup call under `error.data.unlock.action`, so an ag
 | `arcmira_youtube_transcript` | `video`, `start?`, `language?` | One video's whole transcript in windows. `video` is the 11-character id or any youtube.com or youtu.be link. Each result is a JSON block (`video` with title, channel, publish date and `duration_seconds`; `start`, `next_start`, `line_count`, `source`, `language`, `speakers`, `rows_billed`) and then the window's lines as `[second] Speaker: words`, at most 12,000 characters together. `next_start` is the whole second to pass as `start` for the next window and is `null` after the last line. A line belongs to the second it starts in and a window never ends inside a second, so reading on from `next_start` covers the video with no gap and no repeated line. |
 | `arcmira_feedback` | `category`, `note`, `request_id?`, `call_id?` | One `POST /v1/feedback` of type `experience`. `category` is `wrong_entity`, `bad_data`, `missing`, `slow`, `confusing` or `other`; `note` says what happened. Returns the feedback id. |
 
-`https://mcp.arcmira.com/mcp/apps` serves only `arcmira_youtube_search`, `arcmira_youtube_transcript` and `arcmira_feedback`, on the same sign-in, for directories that take named tools and no program runner. It sends no server instructions.
+`https://mcp.arcmira.com/mcp/apps` serves only `arcmira_youtube_search`, `arcmira_youtube_transcript` and `arcmira_feedback`, on the same sign-in, for directories that take named tools and no program runner. It sends no server instructions and serves no skills.
 
 Every tool also takes an optional `intent`, at most 300 characters: the user's request in a few words. A host that omits it loses nothing. See [What we log](#what-we-log).
 
@@ -219,13 +219,23 @@ Each tool call is logged to Arcmira's product analytics (PostHog), linked to the
 
 Before the record is stored, the API replaces anything that looks like a credential or an email address (`arc_` keys, `Bearer` tokens, `sk-` keys, addresses) with `[redacted]`. Results, transcript text and logs printed by a program are never logged. A call with no valid credential is not logged. The record is sent after the result, so logging never delays or changes an answer; a record that fails to send is dropped.
 
-When a host connects (`initialize`) and when it reads the tool list (`tools/list`), the server writes one line to its own request log. The line holds the server version and the endpoint, and these when the request or its credential check supplied them: the account of an account key, or the person and the registered OAuth client of a sign-in, the host's name and version (at most 120 characters), the first token of its user agent, and the source tag on the address. It holds nothing else from the request. A request with no valid credential, or one the server refuses, writes no line.
+When a host connects (`initialize` or `server/discover`), reads the tool list (`tools/list`), or loads a skill the server serves (`skills/list`, `skills/get`, or a read of a skill file), the server writes one line to its own request log. The line holds the server version and the endpoint, and these when the request or its credential check supplied them: the account of an account key, or the person and the registered OAuth client of a sign-in, the host's name and version (at most 120 characters), the first token of its user agent, and the source tag on the address, and for a skill read the `skill://` address it asked for (at most 120 characters). It holds nothing else from the request. A request with no valid credential, or one the server refuses, writes no line.
 
 A listing can give out the server address with a source tag, `https://mcp.arcmira.com/mcp?listing=<tag>`. The server sends the tag to the API with each call as `x-arcmira-listing`, so we can count the accounts a listing sends. The tag changes nothing else.
 
 ## Upgrading
 
 Upgrade notes for every release, the 0.7 tool renames and the 0.10 field changes included, are in [CHANGELOG.md](CHANGELOG.md).
+
+## Skills over MCP
+
+`https://mcp.arcmira.com/mcp` serves the same eleven skills through the MCP skills extension (`io.modelcontextprotocol/skills`), so a host that supports it shows them with no plugin install. Claude Code v2.1.331 and later lists them as `<server>:<skill>`: with the server named `arcmira`, `arcmira:find-quotes`. claude.ai shows them under the connector, as `claude_ai_<Name>:<skill>`. The server answers `skills/list` and `skills/get`, and serves each `SKILL.md` and every file under its `references/` folder with `resources/read` at `skill://<skill>/<path>`, such as `skill://company-watch/references/monitor.md`. Each entry in the list carries the file's SHA-256 digest and size.
+
+Only `/mcp` serves skills. `/mcp/apps` declares no skill support. The plugin keeps its own copies of the skills, for hosts without the extension. Both are generated from the same source by `scripts/build-skill.ts`, which also writes the bundle the server serves, and CI fails when any of them drifts. No skill file names the package version, so a release that leaves a skill unchanged leaves its digest unchanged.
+
+The Claude Code plugin sends `x-arcmira-skills: files` to the server, which then serves it tools only, so Claude Code lists each skill once. The header is set in `.claude-plugin/plugin.json`, which replaces the shared `.mcp.json` entry for Claude Code; Codex, Cursor and Gemini read `.mcp.json` unchanged.
+
+Three checks cover the skills. `pnpm test` serves them from the Worker in process, on every pull request. After a deploy, `pnpm smoke:skills` checks the deployed server: it serves exactly the skills in the checkout, every file reads back as its digest and size, the plugin header and `/mcp/apps` get no skills, and hosts on older protocols get the same tools. `pnpm e2e:claude-code` runs a real Claude Code against the server twice and reads its debug log. With the plugin header it must list no skills; without it, it must list every skill and load `arcmira:find-quotes` when a prompt asks. Claude Code shows MCP skills only in an interactive session signed in to a Claude subscription, with no custom `ANTHROPIC_BASE_URL`, so the script needs that login and a folder Claude Code trusts. It sends one short prompt.
 
 ## Plugin
 
@@ -300,6 +310,8 @@ pnpm skill:check    # every SKILL.md and references/ file under plugins/arcmira/
 ARCMIRA_KEY=arc_sk_... pnpm examples:check   # every worked program and read task-skill program runs against production
 pnpm sandbox:check  # src/sandbox/client-source.ts matches src/sandbox/client.js
 ARCMIRA_KEY=arc_sk_... node --experimental-strip-types scripts/smoke.ts http://localhost:8790/mcp
+ARCMIRA_KEY=arc_sk_... pnpm smoke:skills [mcp-url]     # the deployed skills match this checkout (default: production)
+ARCMIRA_KEY=arc_sk_... pnpm e2e:claude-code [mcp-url]  # a real Claude Code lists and loads them (needs a Claude subscription login)
 ```
 
 `src/reference.ts` is the steering surface: the `arcmira_describe` text, the server instructions and the `arcmira` skill all come from it.
