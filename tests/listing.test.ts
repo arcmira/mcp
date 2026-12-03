@@ -5,6 +5,7 @@ import worker from '../src/index.ts';
 import { listingOf } from '../src/api.ts';
 import { challenge, protectedResourceMetadata } from '../src/auth.ts';
 import { hostLoadLines, type HostLoadContext } from '../src/host-load.ts';
+import { servesSkillRequest } from '../src/mcp-skills.ts';
 import { TOOL_CALLS_PATH } from '../src/telemetry.ts';
 import { fakeLoader } from './fake-loader.ts';
 import { callTool, listTools, textOf, withFetch } from './handler.ts';
@@ -203,6 +204,15 @@ describe('a host that loads the server leaves one log line per step', () => {
     ]);
   });
 
+  it('a skill file read logs the address it asked for, and a read of any other resource logs nothing', async () => {
+    const read = (uri: string) => ({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri } });
+    const skill = await send('/mcp', read('skill://find-quotes/SKILL.md'), { key: 'arc_sk_host_load_one', upstream: keyApi });
+    assert.equal(skill.response.status, 200);
+    assert.deepEqual(skill.lines.map((line) => [line.event, line.uri]), [['mcp_host_skill_read', 'skill://find-quotes/SKILL.md']]);
+    const other = await send('/mcp', read('config://app'), { key: 'arc_sk_host_load_one', upstream: keyApi });
+    assert.deepEqual(other.lines, []);
+  });
+
   it('a tool call, a notification and a refused credential log no line', async () => {
     const call = await send('/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'arcmira_describe', arguments: {} } }, { key: 'arc_sk_host_load_one', upstream: keyApi });
     assert.equal(call.response.status, 200);
@@ -274,6 +284,34 @@ describe('hostLoadLines', () => {
   it('reads each initialize and tools/list in a batch, and takes the host from clientInfo when the message has one', () => {
     const lines = hostLoadLines([INITIALIZE, { method: 'tools/call' }, TOOLS_LIST], context);
     assert.deepEqual(lines.map((line) => [line.event, line.client]), [['mcp_host_initialize', 'test-host/1.2'], ['mcp_host_tools_list', 'header-host/1']]);
+  });
+
+  it('takes the host from the request _meta on a 2026-07-28 request', () => {
+    const meta = { _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'claude-code', version: '2.1.334' } } };
+    const lines = hostLoadLines([{ method: 'server/discover', params: meta }, { method: 'skills/list', params: { ...meta } }, { method: 'skills/list', params: {} }], context, servesSkillRequest);
+    assert.deepEqual(lines.map((line) => line.client), ['claude-code/2.1.334', 'claude-code/2.1.334', 'header-host/1']);
+  });
+
+  it('has a line for server/discover, and for each skill request the server serves, and none for a refused one', () => {
+    const read = (uri: unknown) => ({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri } });
+    const body = [
+      { method: 'server/discover' },
+      { method: 'skills/list', params: {} },
+      { method: 'skills/get', params: { uri: 'skill://find-quotes/SKILL.md' } },
+      { method: 'skills/get', params: { uri: 'skill://nope/SKILL.md' } },
+      read('skill://company-watch/references/monitor.md'),
+      read('skill://find-quotes/references/nope.md'),
+      read('config://app'),
+      read(7),
+      read(undefined),
+    ];
+    assert.deepEqual(hostLoadLines(body, context, servesSkillRequest).map((line) => [line.event, line.uri]), [
+      ['mcp_host_discover', undefined],
+      ['mcp_host_skills_list', undefined],
+      ['mcp_host_skills_get', undefined],
+      ['mcp_host_skill_read', 'skill://company-watch/references/monitor.md'],
+    ]);
+    assert.deepEqual(hostLoadLines(body, context).map((line) => line.event), ['mcp_host_discover'], 'a server without skills logs no skill line');
   });
 
   it('has no line for a body that is not a message, and no host from a clientInfo that is not one', () => {

@@ -17,8 +17,9 @@ import {
 import { counted, declaresTooLarge, tooLarge } from './body-limit.ts';
 import { ICON_PATH, SERVER_CARD_PATHS, serverCardResponse } from './card.ts';
 import { hostLoadLines } from './host-load.ts';
+import { servesSkillRequest } from './mcp-skills.ts';
 import { OPENAI_APPS_CHALLENGE, OPENAI_APPS_CHALLENGE_PATH } from './openai-challenge.ts';
-import { APPS_PATH, MCP_PATH, SURFACES, createServer, isRetiredTool, retiredToolResult, type CallTag } from './server.ts';
+import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, createServer, isRetiredTool, retiredToolResult, type CallTag } from './server.ts';
 import { forward, type OutboundProps } from './outbound.ts';
 import type { Access, SandboxHost } from './sandbox.ts';
 import { agentToken, toolCallRecorder } from './telemetry.ts';
@@ -149,7 +150,8 @@ export default {
       if (retired !== null) return retired;
       const deploy = env.CF_VERSION_METADATA?.id ?? null;
       const record = toolCallRecorder(env, ctx, request, key);
-      const response = await createMcpHandler(() => createServer({ api: (call) => createApiClient(env, key, { ...call, client: call.client ?? client }, listing), sandbox: sandboxFor(env, ctx, key, client, listing), record }, deploy, surface), {
+      const serveSkills = surface.path === MCP_PATH && !request.headers.has(FILE_SKILLS_HEADER);
+      const response = await createMcpHandler(() => createServer({ api: (call) => createApiClient(env, key, { ...call, client: call.client ?? client }, listing), sandbox: sandboxFor(env, ctx, key, client, listing), record }, deploy, surface, serveSkills), {
         route: surface.path,
         allowedOriginHostnames: BROWSER_ORIGINS,
       })(inbound, env, ctx);
@@ -163,7 +165,7 @@ export default {
           ctx.waitUntil(
             message
               .then((body) => {
-                for (const line of hostLoadLines(body, context)) console.log(JSON.stringify(line));
+                for (const line of hostLoadLines(body, context, serveSkills ? servesSkillRequest : undefined)) console.log(JSON.stringify(line));
               })
               .catch(() => undefined),
           );

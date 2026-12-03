@@ -7,6 +7,7 @@ import type { Access, SandboxHost } from './sandbox.ts';
 import { callId, inputState, outline, type Recorder } from './telemetry.ts';
 import { APPS_TOOLS, RETIRED_TOOLS, SERVER_INSTRUCTIONS, TOOLS, retiredToolResult, type AnyToolSpec } from './tools.ts';
 import { registerWeeklyJobs } from './prompts.ts';
+import { registerSkills } from './mcp-skills.ts';
 
 export const MCP_PATH = '/mcp';
 export const APPS_PATH = '/mcp/apps';
@@ -45,10 +46,16 @@ export interface CallTag {
 }
 
 /**
+ * The header the Claude Code plugin sends with every request: its host already loads the same skills from the plugin's
+ * files, so serving them over MCP too would list each one twice.
+ */
+export const FILE_SKILLS_HEADER = 'x-arcmira-skills';
+
+/**
  * One server per request. Tools close over the caller's credential, so nothing about a caller
  * outlives its request. `deploy` is this Worker's version id, null under local dev.
  */
-export function createServer(caller: Caller, deploy: string | null = null, surface: Surface = SURFACES.get(MCP_PATH)!): McpServer {
+export function createServer(caller: Caller, deploy: string | null = null, surface: Surface = SURFACES.get(MCP_PATH)!, serveSkills = true): McpServer {
   const server = new McpServer({ name: 'arcmira', version: pkg.version }, surface.instructions ? { instructions: surface.instructions } : {});
   const build = (result: Parameters<typeof withBuild>[0], api: ApiClient | null) => {
     const execution = z.object({ api_build: z.string().nullable() }).safeParse(result._meta?.['arcmira.com/execution']);
@@ -102,7 +109,10 @@ export function createServer(caller: Caller, deploy: string | null = null, surfa
       },
     );
   }
-  if (surface.path === MCP_PATH) registerWeeklyJobs(server);
+  if (surface.path === MCP_PATH) {
+    registerWeeklyJobs(server);
+    if (serveSkills) registerSkills(server);
+  }
   return server;
 }
 
