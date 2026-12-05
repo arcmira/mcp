@@ -75,7 +75,7 @@ claude mcp add --transport http --scope user arcmira https://mcp.arcmira.com/mcp
 codex mcp add arcmira --url https://mcp.arcmira.com/mcp
 ```
 
-Claude Desktop, claude.ai, ChatGPT, and Cursor: add the URL as a custom connector or MCP server with no headers and follow the sign-in prompt. Per-host steps are on https://arcmira.com/agent-setup.
+Claude Desktop, claude.ai, ChatGPT, and Grok Build (formerly Cursor): add the URL as a custom connector or MCP server with no headers and follow the sign-in prompt. Per-host steps are on https://arcmira.com/agent-setup.
 
 **Send a key.** Any client that cannot do the sign-in sends a bearer token instead, and the server skips OAuth.
 
@@ -239,7 +239,7 @@ Three checks cover the skills. `pnpm test` serves them from the Worker in proces
 
 ## Plugin
 
-`plugins/arcmira` bundles the MCP URL and eleven skills for Claude Code, Codex, Cursor, Agent Plugins hosts and Gemini CLI:
+`plugins/arcmira` bundles the MCP URL and eleven skills for Claude Code, Codex, Grok Build, Agent Plugins hosts and Gemini CLI:
 
 | Skill | For |
 | --- | --- |
