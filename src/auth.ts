@@ -28,32 +28,30 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 
 /**
  * The scopes each MCP path asks for at sign-in. Hosts request every scope a path lists, and the consent screen
- * shows each one. /mcp keeps the write scopes arcmira_execute_write needs. /mcp/apps serves search, transcript and
- * feedback, which need only read. It lists offline_access on purpose, in the header and the document alike: the
- * newest MCP spec leaves that scope for clients to add themselves, but hosts that request only what a resource lists
- * would otherwise get no refresh token and sign in again every hour.
+ * shows each one. /mcp keeps the full scope list. /mcp/apps asks for the data and monitor scopes its typed tools
+ * use, plus offline_access: the newest MCP spec leaves offline_access for clients to add themselves, but hosts
+ * that request only what a resource lists would otherwise get no refresh token and sign in again every hour.
  */
 const SERVER_SCOPES = ['openid', 'profile', 'email', 'offline_access', 'read', 'recommendations:read', 'monitors:write', 'trackers:write'];
-const APPS_SCOPES = ['read', 'offline_access'];
+const APPS_SCOPES = ['read', 'offline_access', 'recommendations:read', 'monitors:write', 'trackers:write'];
 
 export function apiBase(env: Env): string {
   return (env.ARCMIRA_API_BASE ?? DEFAULT_API_BASE).replace(/\/$/, '');
 }
 
 /**
- * A URL of the `/mcp` endpoint with the source tag the host's address carried. RFC 9728 has a client compare the
+ * A URL of an MCP endpoint with the source tag the host's address carried. RFC 9728 has a client compare the
  * document's `resource` with the URL it called, so a host that connected to a tagged address reads the same address
- * back and names it at sign-in, where the API reads the tag. Only `/mcp` keeps the tag: the API accepts a tagged
- * `resource` for that endpoint alone, so `/mcp/apps` answers with its bare address.
+ * back and names it at sign-in, where the API reads the tag. Both `/mcp` and `/mcp/apps` echo their tag.
  */
-function tagged(url: string, path: string, listing: string | null): string {
-  return listing !== null && path === MCP_PATH ? `${url}?${LISTING_PARAM}=${listing}` : url;
+function tagged(url: string, listing: string | null): string {
+  return listing !== null ? `${url}?${LISTING_PARAM}=${listing}` : url;
 }
 
 /** The protected-resource document for one MCP path; `resource` is that path's own URL, as RFC 9728 requires. */
 export function protectedResourceMetadata(origin: string, env: Env, path: string = MCP_PATH, listing: string | null = null): Record<string, unknown> {
   return {
-    resource: tagged(`${origin}${path}`, path, listing),
+    resource: tagged(`${origin}${path}`, listing),
     authorization_servers: [apiBase(env)],
     bearer_methods_supported: ['header'],
     scopes_supported: path === MCP_PATH ? SERVER_SCOPES : APPS_SCOPES,
@@ -80,8 +78,8 @@ export function challenge(origin: string, reason: CredentialFailure = 'no_creden
       headers: {
         'WWW-Authenticate':
           path === MCP_PATH
-            ? `Bearer resource_metadata="${tagged(`${origin}${PROTECTED_RESOURCE_PATH}`, path, listing)}"`
-            : `Bearer resource_metadata="${origin}${PROTECTED_RESOURCE_PATH}${path}", scope="${APPS_SCOPES.join(' ')}"`,
+            ? `Bearer resource_metadata="${tagged(`${origin}${PROTECTED_RESOURCE_PATH}`, listing)}"`
+            : `Bearer resource_metadata="${tagged(`${origin}${PROTECTED_RESOURCE_PATH}${path}`, listing)}", scope="${APPS_SCOPES.join(' ')}"`,
         'Access-Control-Expose-Headers': 'WWW-Authenticate',
       },
     },

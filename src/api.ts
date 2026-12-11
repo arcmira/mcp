@@ -100,8 +100,10 @@ export interface ApiCall {
 }
 
 export interface ApiClient {
-  /** One JSON POST the server itself makes (arcmira_feedback), with an Idempotency-Key when given. */
+  /** One JSON POST the server itself makes, with an Idempotency-Key when given. */
   post<T = Record<string, unknown>>(path: string, body: Record<string, unknown>, options?: { idempotencyKey?: string }): Promise<ApiResult<T>>;
+  /** One JSON PATCH the server itself makes, with an Idempotency-Key when given. */
+  patch<T = Record<string, unknown>>(path: string, body: Record<string, unknown>, options?: { idempotencyKey?: string }): Promise<ApiResult<T>>;
   get<T = Record<string, unknown>>(path: string, query?: Query): Promise<ApiResult<T>>;
   /** `METHOD /v1/path` for each upstream request this client made, in order. */
   routes(): string[];
@@ -199,12 +201,13 @@ export function createApiClient(env: Env, apiKey: string, call: ApiCall | null =
     upstreamBuild: () => build,
     routes: () => [...routes],
     get: (path, query = {}) => request(path, query),
-    post: (path, body, options = {}) => request(path, {}, { body, idempotency_key: options.idempotencyKey }),
+    post: (path, body, options = {}) => request(path, {}, { method: 'POST', body, idempotency_key: options.idempotencyKey }),
+    patch: (path, body, options = {}) => request(path, {}, { method: 'PATCH', body, idempotency_key: options.idempotencyKey }),
   };
   async function request<T = Record<string, unknown>>(
     path: string,
     query: Query = {},
-    send?: { body: Record<string, unknown>; idempotency_key?: string },
+    send?: { method: 'POST' | 'PATCH'; body: Record<string, unknown>; idempotency_key?: string },
   ): Promise<ApiResult<T>> {
     const url = new URL(base + path);
     for (const [key, value] of Object.entries(query)) {
@@ -216,11 +219,11 @@ export function createApiClient(env: Env, apiKey: string, call: ApiCall | null =
       url.searchParams.set(key, String(value));
     }
     url.searchParams.set('src', SRC);
-    routes.push(`${send ? 'POST' : 'GET'} ${url.pathname}`);
+    routes.push(`${send ? send.method : 'GET'} ${url.pathname}`);
     const response = await fetch(url, {
       redirect: 'manual',
       signal: AbortSignal.timeout(30_000),
-      method: send ? 'POST' : 'GET',
+      method: send ? send.method : 'GET',
       ...(send ? { body: JSON.stringify(send.body) } : {}),
       headers: {
         authorization: `Bearer ${apiKey}`,

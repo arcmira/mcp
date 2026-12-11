@@ -179,7 +179,7 @@ export default {
       return Response.json(protectedResourceMetadata(url.origin, env, MCP_PATH, listingOf(url)), { headers: { 'cache-control': 'public, max-age=300' } });
     }
     if (url.pathname === `${PROTECTED_RESOURCE_PATH}${APPS_PATH}`) {
-      return Response.json(protectedResourceMetadata(url.origin, env, APPS_PATH), { headers: { 'cache-control': 'public, max-age=300' } });
+      return Response.json(protectedResourceMetadata(url.origin, env, APPS_PATH, listingOf(url)), { headers: { 'cache-control': 'public, max-age=300' } });
     }
     if (url.pathname === AUTHORIZATION_SERVER_PATH) return authorizationServerMetadata(env);
     if (SERVER_CARD_PATHS.has(url.pathname)) return serverCardResponse(url.origin);

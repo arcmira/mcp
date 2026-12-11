@@ -394,8 +394,24 @@ describe('/mcp/apps', () => {
       { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext,
     );
 
-  it('lists only the two plain read tools and feedback, while /mcp keeps all six', async () => {
-    assert.deepEqual((await listTools('/mcp/apps')).map((t) => t.name), ['arcmira_youtube_search', 'arcmira_youtube_transcript', 'arcmira_feedback']);
+  it('lists all twelve typed tools on /mcp/apps, while /mcp keeps its six tools', async () => {
+    assert.deepEqual(
+      (await listTools('/mcp/apps')).map((t) => t.name),
+      [
+        'arcmira_youtube_search',
+        'arcmira_youtube_transcript',
+        'arcmira_entity_mentions',
+        'arcmira_entity_momentum',
+        'arcmira_channel_sponsors',
+        'arcmira_recommendations',
+        'arcmira_channel_episodes',
+        'arcmira_list_monitors',
+        'arcmira_list_alerts',
+        'arcmira_create_monitor',
+        'arcmira_update_monitor',
+        'arcmira_feedback',
+      ],
+    );
     assert.equal((await listTools()).length, 6);
   });
 
@@ -415,7 +431,7 @@ describe('/mcp/apps', () => {
   it('points its 401 at its own protected-resource document, which names /mcp/apps as the resource', async () => {
     const apps = await post('/mcp/apps', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
     assert.equal(apps.status, 401);
-    assert.equal(apps.headers.get('www-authenticate'), 'Bearer resource_metadata="https://mcp.arcmira.com/.well-known/oauth-protected-resource/mcp/apps", scope="read offline_access"');
+    assert.equal(apps.headers.get('www-authenticate'), 'Bearer resource_metadata="https://mcp.arcmira.com/.well-known/oauth-protected-resource/mcp/apps", scope="read offline_access recommendations:read monitors:write trackers:write"');
     const root = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
     assert.equal(root.headers.get('www-authenticate'), 'Bearer resource_metadata="https://mcp.arcmira.com/.well-known/oauth-protected-resource"', '/mcp is unchanged');
 
@@ -427,10 +443,10 @@ describe('/mcp/apps', () => {
     assert.deepEqual((await doc('/.well-known/oauth-protected-resource/mcp/apps')).authorization_servers, (await doc('/.well-known/oauth-protected-resource')).authorization_servers);
   });
 
-  it('asks for read and offline_access only, so the consent screen offers nothing its three read tools cannot do', async () => {
+  it('asks for the data and monitor scopes its typed tools use, plus offline_access', async () => {
     const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
     const scopes = async (path: string) => ((await (await worker.fetch(new Request(`https://mcp.arcmira.com${path}`), {}, ctx)).json()) as { scopes_supported: string[] }).scopes_supported;
-    assert.deepEqual(await scopes('/.well-known/oauth-protected-resource/mcp/apps'), ['read', 'offline_access']);
+    assert.deepEqual(await scopes('/.well-known/oauth-protected-resource/mcp/apps'), ['read', 'offline_access', 'recommendations:read', 'monitors:write', 'trackers:write']);
     for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
       const server = await scopes(path);
       for (const scope of ['openid', 'profile', 'email', 'offline_access', 'read', 'recommendations:read', 'monitors:write', 'trackers:write']) assert.ok(server.includes(scope), `${path} keeps ${scope}`);

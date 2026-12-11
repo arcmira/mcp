@@ -13,13 +13,13 @@ import type { ToolSpec } from './tools.ts';
  * that take named tools and not a program runner. Ids are checked with the sandbox client's patterns.
  */
 
-const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
+export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
 /** The window the server instructions state when the user names none. */
-const DEFAULT_WINDOW_DAYS = 90;
+export const DEFAULT_WINDOW_DAYS = 90;
 
-const names = (describe: string) => z.array(z.string().trim().min(2).max(120)).max(8).optional().describe(describe);
-const date = (describe: string) =>
+export const names = (describe: string) => z.array(z.string().trim().min(2).max(120)).max(8).optional().describe(describe);
+export const date = (describe: string) =>
   z.string().regex(DATE_BOUND, 'an ISO date like 2026-08-01, or a datetime with offset').optional().describe(describe);
 
 const searchInput = z.object({
@@ -71,7 +71,7 @@ const SearchBody = z.object({
 });
 
 /** The fields that have a value, so an absent or null API field adds no key to the answer. */
-function defined(row: Record<string, unknown>): Record<string, unknown> {
+export function defined(row: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined && value !== null));
 }
 
@@ -117,16 +117,24 @@ const ResolveBody = z.object({
   ask: z.object({ options: z.array(z.object({ id: z.string(), label: z.string() })) }).nullish(),
 });
 
-type Filter = 'channel' | 'about' | 'by';
+type Filter = 'channel' | 'about' | 'by' | 'entity' | 'entities' | 'add_entities';
 type Ids = { ok: true; ids: string[] | undefined } | { ok: false; result: ToolResult };
 
 /**
  * The ids for one filter. An id passes through. A name is resolved once: the entity Arcmira is sure of, else the one
- * it suggests, recorded in `named` with the evidence. A name with no single match stops the search and lists the options.
+ * it suggests, recorded in `named` with the evidence. A name with no single match stops the call and lists the options.
  */
-async function idsFor(api: ApiClient, surface: Surface, filter: Filter, values: string[] | undefined, named: Record<string, unknown>[], callId: string): Promise<Ids> {
+export async function resolveIds(
+  api: ApiClient,
+  surface: Surface,
+  filter: Filter,
+  values: string[] | undefined,
+  named: Record<string, unknown>[],
+  callId: string,
+  options: { channel?: boolean } = {},
+): Promise<Ids> {
   if (!values?.length) return { ok: true, ids: undefined };
-  const channel = filter === 'channel';
+  const channel = options.channel ?? filter === 'channel';
   const ids: string[] = [];
   for (const value of values) {
     if ((channel ? CHANNEL_ID : ENTITY_ID).test(value)) {
@@ -141,7 +149,8 @@ async function idsFor(api: ApiClient, surface: Surface, filter: Filter, values: 
     const id = channel ? pick?.youtube_channel_id : pick?.id;
     if (!pick || !id) {
       const what = channel ? 'YouTube channel' : 'person, brand or company';
-      const error = localError('invalid_request_error', 'name_not_resolved', `${filter}: "${value}" matches no single ${what} in Arcmira. Pass one of the options' ids, or put the name in query.`);
+      const hint = filter === 'channel' || filter === 'about' || filter === 'by' ? ' Pass one of the options\' ids, or put the name in query.' : ' Pass one of the options\' ids.';
+      const error = localError('invalid_request_error', 'name_not_resolved', `${filter}: "${value}" matches no single ${what} in Arcmira.${hint}`);
       return { ok: false, result: surface.refusal({ ...error, param: filter }, { call_id: callId, options: body.data.ask?.options.map(({ id, label }) => ({ id, label })) ?? [] }) };
     }
     ids.push(id);
@@ -150,7 +159,7 @@ async function idsFor(api: ApiClient, surface: Surface, filter: Filter, values: 
   return { ok: true, ids };
 }
 
-function daysAgo(days: number): string {
+export function daysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 }
 
@@ -163,11 +172,11 @@ const searchTool = (surface: Surface): ToolSpec<typeof searchInput> => ({
   inputSchema: searchInput,
   async run(input, { api, call }) {
     const named: Record<string, unknown>[] = [];
-    const channel = await idsFor(api, surface, 'channel', input.channel, named, call.id);
+    const channel = await resolveIds(api, surface, 'channel', input.channel, named, call.id);
     if (!channel.ok) return channel.result;
-    const about = await idsFor(api, surface, 'about', input.about, named, call.id);
+    const about = await resolveIds(api, surface, 'about', input.about, named, call.id);
     if (!about.ok) return about.result;
-    const by = await idsFor(api, surface, 'by', input.by, named, call.id);
+    const by = await resolveIds(api, surface, 'by', input.by, named, call.id);
     if (!by.ok) return by.result;
     const resolved = named.length ? named : undefined;
     const answer = await api.get('/v1/search', {
@@ -303,11 +312,11 @@ function captionNote(note: string | null | undefined, notes: Surface['transcript
   return at < 0 ? note : notes.noPremium(note.slice(0, at).trim());
 }
 
-function localError(type: string, code: string, message: string): ApiErrorBody {
+export function localError(type: string, code: string, message: string): ApiErrorBody {
   return { type, code, message, doc_url: `${DOCS.errors}#${code}`, request_id: `mcp_${crypto.randomUUID()}` };
 }
 
-function unreadable(): ApiErrorBody {
+export function unreadable(): ApiErrorBody {
   return localError('server_error', 'upstream_unreadable', 'The Arcmira API answered in a shape this tool does not read. Retry in a few seconds.');
 }
 
