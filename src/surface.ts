@@ -3,12 +3,21 @@ import { errorResult, type ToolResult } from './result.ts';
 
 /**
  * How one MCP surface shows what the API says. /mcp passes the API's refusals, notes and unlocks
- * through. /mcp/apps is the store surface: its refusals and notes name no plan, price, offer or
- * link other than a YouTube watch link, whatever the API words them, because store agreements
- * forbid an upsell. Each apps refusal or note is either a fixed sentence below or the API's own
- * sentences with every sentence that names a plan or a link removed, so a later API wording
- * change cannot add one. Its answers keep only the fields the tools know.
+ * through. /mcp/apps is the store surface: it strips arbitrary upsell copy, prices, tier names and
+ * external links from upstream text, and answers known entitlement boundaries with factual sentences
+ * that link only to informational Arcmira account pages (never checkout or pricing pages). Its
+ * answers keep only the fields the tools know.
  */
+
+/** Informational Arcmira account pages that /mcp/apps may link to for factual entitlement boundaries. */
+export const ACCOUNT_LINKS = {
+  dashboard: 'https://arcmira.com/dashboard',
+  monitors: 'https://arcmira.com/monitors',
+  spending: 'https://arcmira.com/dashboard/spending',
+  billing: 'https://arcmira.com/dashboard/billing',
+  members: 'https://arcmira.com/dashboard/members',
+  integrations: 'https://arcmira.com/dashboard/integrations',
+} as const;
 
 /** GET /v1/transcripts answers this, exactly, when YouTube has no video with the id. */
 export const VIDEO_NOT_FOUND = 'YouTube has no video with this id. It may have been removed or the link may be mistyped.';
@@ -18,8 +27,17 @@ export const NO_CAPTION_TRACK = 'This video has no caption track Arcmira can rea
 
 /** A transcript in the API's `pending` state, on /mcp/apps. */
 const PREPARING = 'Arcmira is still preparing this transcript. Read it again in a minute.';
-const OUT_OF_CREDITS = 'This account is out of Arcmira credits for now.';
 const NOT_HERE = "Arcmira can't return this here.";
+const PLAN_NOT_INCLUDED = `This feature is not included on your current plan. View plan entitlements at ${ACCOUNT_LINKS.dashboard}`;
+const QUOTA_LIMIT = `This account has reached its current credit or usage limit. Check credit balance and usage settings at ${ACCOUNT_LINKS.spending}`;
+const MEMBER_LIMIT = `This member's monthly usage limit for the account has been reached. An account admin can review member limits at ${ACCOUNT_LINKS.members}`;
+const USAGE_PAUSED = `Account usage is paused after a declined payment. An account admin can review payment status at ${ACCOUNT_LINKS.billing}`;
+const TRACKER_LIMIT = `Your current plan has reached its tracker limit. Remove an existing tracker or review account limits at ${ACCOUNT_LINKS.monitors}`;
+const RECIPIENT_LIMIT = `The requested email recipient count exceeds your current plan allowance. Review account limits at ${ACCOUNT_LINKS.monitors}`;
+const PAGINATION_LIMIT = `Results beyond the initial slice are not included on your current plan. View plan entitlements at ${ACCOUNT_LINKS.dashboard}`;
+const RECOMMENDATIONS_LIMIT = `Full sponsor and recommendation data is not included on your current plan. View plan entitlements at ${ACCOUNT_LINKS.dashboard}`;
+const SCOPE_LIMIT = 'Your connected session lacks permission for this action. Reconnect Arcmira in your host to approve the required permissions.';
+const READ_ONLY_LIMIT = 'This action is not available on a read-only request.';
 
 /** A word that names a plan, a price or an offer, also inside a snake_case name like filter_requires_paid. */
 const OFFER =
@@ -157,10 +175,19 @@ export const PROGRAM_SURFACE: Surface = {
   }),
 };
 
-/** The apps error code for each gate code that names a plan. */
+/** The apps error code for each gate code that names a plan or tier. */
 const APPS_CODES: Readonly<Record<string, string>> = {
   filter_requires_paid: 'filter_unavailable',
   freshness_requires_paid: 'outside_date_range',
+  paid_plan_required: 'not_available',
+  premium_transcript_requested: 'not_available',
+  feature_not_available: 'not_available',
+  api_not_enabled: 'not_available',
+  owner_plan_required: 'not_available',
+  recommendations_not_enabled: 'not_available',
+  pagination_gated: 'pagination_unavailable',
+  recipient_upgrade_required: 'recipient_limit_reached',
+  on_demand_paused: 'usage_paused',
 };
 
 /** An identifier the API sent, kept on /mcp/apps only when it names no plan or link. */
@@ -172,11 +199,42 @@ function appsMessage(error: ApiErrorBody & { details?: unknown }, details: Recor
     if (typeof details.state === 'string') return details.state === 'pending' ? PREPARING : NOT_HERE;
     return error.message === VIDEO_NOT_FOUND ? VIDEO_NOT_FOUND : NO_CAPTION_TRACK;
   }
-  if (error.type === 'quota_exceeded') return OUT_OF_CREDITS;
-  if (error.code === 'filter_requires_paid' && error.param) return `The ${error.param} filter isn't available here. Search again without it.`;
+  if (error.code === 'on_demand_paused') return USAGE_PAUSED;
+  if (error.code === 'member_limit') return MEMBER_LIMIT;
+  if (error.type === 'quota_exceeded' || error.code === 'quota_exceeded' || error.code === 'spend_limit_exceeded' || error.code === 'fair_use_cap') {
+    const resets = day(record(record(error.details)?.limit)?.resets_at);
+    return resets
+      ? `This account has reached its current credit or usage limit (resets ${resets}). Check credit balance and usage settings at ${ACCOUNT_LINKS.spending}`
+      : QUOTA_LIMIT;
+  }
+  if (error.code === 'filter_requires_paid') {
+    return error.param
+      ? `Your current plan does not include the ${error.param} filter. Search again without it, or review plan entitlements at ${ACCOUNT_LINKS.dashboard}`
+      : `This filter is not included on your current plan. Review plan entitlements at ${ACCOUNT_LINKS.dashboard}`;
+  }
   if (error.code === 'freshness_requires_paid') {
     const cutoff = day(record(record(error.details)?.limit)?.served_through);
-    return cutoff ? `Results here cover videos published up to ${cutoff}. Set after to ${cutoff} or earlier.` : NOT_HERE;
+    return cutoff
+      ? `Your current plan covers videos published up to ${cutoff}. Set after to ${cutoff} or earlier, or view plan coverage at ${ACCOUNT_LINKS.dashboard}`
+      : `This date range is outside your current plan coverage. View plan coverage at ${ACCOUNT_LINKS.dashboard}`;
+  }
+  if (error.code === 'tracker_limit_reached') return TRACKER_LIMIT;
+  if (error.code === 'recipient_upgrade_required') return RECIPIENT_LIMIT;
+  if (error.code === 'pagination_gated') return PAGINATION_LIMIT;
+  if (error.code === 'recommendations_not_enabled') return RECOMMENDATIONS_LIMIT;
+  if (
+    error.code === 'paid_plan_required' ||
+    error.code === 'premium_transcript_requested' ||
+    error.code === 'api_not_enabled' ||
+    error.code === 'owner_plan_required'
+  ) {
+    return PLAN_NOT_INCLUDED;
+  }
+  if (error.code === 'feature_not_available') return planFree(error.message) ?? PLAN_NOT_INCLUDED;
+  if (error.code === 'insufficient_scope') return SCOPE_LIMIT;
+  if (error.code === 'read_only_request') return READ_ONLY_LIMIT;
+  if (error.code === 'slack_not_connected') {
+    return `No Slack workspace is connected to this account. Connect one at ${ACCOUNT_LINKS.integrations} and try again.`;
   }
   return planFree(error.message) ?? NOT_HERE;
 }
@@ -222,13 +280,29 @@ function appsError(error: ApiErrorBody, details: Record<string, unknown> = {}): 
   return { ...kept, code, message: appsMessage(error, details) } as ApiErrorBody;
 }
 
-/** The search answer's dates, said plainly when the account's results stop before today. */
-function datesNote(freshness: unknown, window: unknown, matched: boolean): string | undefined {
+/** The answer's dates, said plainly when the account's results stop before today. */
+export function datesNote(freshness: unknown, window: unknown, matched: boolean): string | undefined {
   const through = day(record(freshness)?.served_through);
   if (through === undefined) return undefined;
   const after = day(record(window)?.after);
-  if (matched) return after ? `These results cover videos published from ${after} to ${through}.` : `These results cover videos published up to ${through}.`;
-  return after ? `Nothing matched in videos published from ${after} to ${through}.` : undefined;
+  const coverage = `View plan coverage at ${ACCOUNT_LINKS.dashboard}`;
+  if (matched) return after ? `These results cover videos published from ${after} to ${through}. ${coverage}` : `These results cover videos published up to ${through}. ${coverage}`;
+  return after ? `Nothing matched in videos published from ${after} to ${through}. ${coverage}` : undefined;
+}
+
+/** Factual boundary note on /mcp/apps when a channel's sponsor list is sliced for the account's current plan. */
+export function appsSponsorsNote(shown: number, total: number, shownAdReads?: number, totalAdReads?: number): string | undefined {
+  const withheld = total - shown;
+  if (withheld <= 0) return undefined;
+  const remainingReads =
+    typeof shownAdReads === 'number' && typeof totalAdReads === 'number' && totalAdReads > shownAdReads ? totalAdReads - shownAdReads : 0;
+  const readsText = remainingReads > 0 ? ` and ${remainingReads} ad reads` : '';
+  return `Showing top ${shown} of ${total} sponsors; ${withheld} additional sponsors${readsText} are not included on your current plan. View plan entitlements at ${ACCOUNT_LINKS.dashboard}`;
+}
+
+/** Factual boundary note on /mcp/apps when a 200 list carries a plan preview boundary. */
+export function appsPreviewNote(): string {
+  return `Showing the initial slice available on your current plan. View plan entitlements at ${ACCOUNT_LINKS.dashboard}`;
 }
 
 /** The API's own "No match before <date>." restates the dates note, so it goes when the dates note is there. */

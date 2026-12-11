@@ -51,8 +51,18 @@ function api(sent: Sent[]) {
       video: { id: video ?? NOT_OWNED },
       lines: [],
       feedback_id: 1,
-      monitor: { id: 'mon_1' },
+      monitor: { id: 'mon_1', name: 'Watchlist' },
       monitors: [],
+      mentions: [],
+      verdict: 'flat',
+      sponsors: [],
+      recommendations: [],
+      episodes: [],
+      channel: { youtube_channel_id: TBPN },
+      trackers: [],
+      integrations: [],
+      alerts: [],
+      results: [],
     });
   };
 }
@@ -67,6 +77,15 @@ const SAMPLE_CALLS: Readonly<Record<string, Record<string, unknown>>> = {
   arcmira_execute_write: { code: 'await arcmira.monitors.update("mon_1", { paused: true }); return (await fetch("https://api.arcmira.com/v1/monitors")).status;' },
   arcmira_youtube_search: { query: 'corporate cards', channel: ['TBPN'] },
   arcmira_youtube_transcript: { video: NOT_OWNED, language: 'ja' },
+  arcmira_entity_mentions: { entity: 'ent_14' },
+  arcmira_entity_momentum: { entity: 'ent_14', days: 30 },
+  arcmira_channel_sponsors: { channel: TBPN },
+  arcmira_recommendations: { entity: 'ent_14' },
+  arcmira_channel_episodes: { channel: TBPN, include_coverage: true },
+  arcmira_list_monitors: { monitor_id: 'mon_1', include_slack: true },
+  arcmira_list_alerts: { limit: 10 },
+  arcmira_create_monitor: { name: 'Watchlist', notify_frequency: 'daily', entities: ['ent_14'] },
+  arcmira_update_monitor: { monitor_id: 'mon_1', paused: true },
   arcmira_feedback: { category: 'slow', note: 'The search took a minute.' },
 };
 

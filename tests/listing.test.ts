@@ -106,14 +106,21 @@ describe('the source tag stays on the address through sign-in', () => {
     }
   });
 
-  it('/mcp/apps keeps its bare address at sign-in, since the API accepts a tagged resource for /mcp alone', async () => {
+  it('/mcp/apps echoes a valid listing tag through sign-in and keeps its bare address without one', async () => {
+    const scopes = 'read offline_access recommendations:read monitors:write trackers:write';
     const response = await get('/mcp/apps?listing=dir-example');
-    assert.equal(response.headers.get('www-authenticate'), 'Bearer resource_metadata="https://mcp.arcmira.com/.well-known/oauth-protected-resource/mcp/apps", scope="read offline_access"');
+    assert.equal(response.headers.get('www-authenticate'), `Bearer resource_metadata="https://mcp.arcmira.com/.well-known/oauth-protected-resource/mcp/apps?listing=dir-example", scope="${scopes}"`);
     const doc = (await (await get('/.well-known/oauth-protected-resource/mcp/apps?listing=dir-example')).json()) as { resource: string };
-    assert.equal(doc.resource, 'https://mcp.arcmira.com/mcp/apps');
-    // The two builders hold the rule themselves, so a caller that hands them a tag for /mcp/apps still gets the bare address.
-    assert.equal(protectedResourceMetadata('https://mcp.arcmira.com', {}, '/mcp/apps', 'dir-example').resource, 'https://mcp.arcmira.com/mcp/apps');
+    assert.equal(doc.resource, 'https://mcp.arcmira.com/mcp/apps?listing=dir-example');
+    assert.equal(protectedResourceMetadata('https://mcp.arcmira.com', {}, '/mcp/apps', 'dir-example').resource, 'https://mcp.arcmira.com/mcp/apps?listing=dir-example');
     assert.equal(challenge('https://mcp.arcmira.com', 'no_credential', '/mcp/apps', 'dir-example').headers.get('www-authenticate'), response.headers.get('www-authenticate'));
+
+    for (const query of ['', '?listing=Not%20A%20Tag', '?listing=dir-example&listing=dir-second']) {
+      const bare = await get(`/mcp/apps${query}`);
+      assert.equal(bare.headers.get('www-authenticate'), `Bearer resource_metadata="https://mcp.arcmira.com/.well-known/oauth-protected-resource/mcp/apps", scope="${scopes}"`, query);
+      const bareDoc = (await (await get(`/.well-known/oauth-protected-resource/mcp/apps${query}`)).json()) as { resource: string };
+      assert.equal(bareDoc.resource, 'https://mcp.arcmira.com/mcp/apps', query);
+    }
   });
 });
 

@@ -9,6 +9,17 @@ import { renderExecution, runProgram, type Execution, type SandboxHost } from '.
 import { OUTPUT_LIMITS } from './output.ts';
 import { intentParam } from './telemetry.ts';
 import { appsSearchTool, appsTranscriptTool, youtubeSearchTool, youtubeTranscriptTool } from './read-tools.ts';
+import {
+  appsCreateMonitorTool,
+  appsEpisodesTool,
+  appsListAlertsTool,
+  appsListMonitorsTool,
+  appsMentionsTool,
+  appsMomentumTool,
+  appsRecommendationsTool,
+  appsSponsorsTool,
+  appsUpdateMonitorTool,
+} from './apps-tools.ts';
 import { APPS_SURFACE, PROGRAM_SURFACE, type Surface } from './surface.ts';
 
 export const TOOL_NAMES = [
@@ -20,6 +31,23 @@ export const TOOL_NAMES = [
   'arcmira_feedback',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+
+export const APPS_TOOL_NAMES = [
+  'arcmira_youtube_search',
+  'arcmira_youtube_transcript',
+  'arcmira_entity_mentions',
+  'arcmira_entity_momentum',
+  'arcmira_channel_sponsors',
+  'arcmira_recommendations',
+  'arcmira_channel_episodes',
+  'arcmira_list_monitors',
+  'arcmira_list_alerts',
+  'arcmira_create_monitor',
+  'arcmira_update_monitor',
+  'arcmira_feedback',
+] as const;
+export type AppsToolName = (typeof APPS_TOOL_NAMES)[number];
+export type AnyToolName = ToolName | AppsToolName;
 
 /** Every retired tool name and what replaced it. A call to one answers tool_retired naming the replacement. */
 export const RETIRED_TOOLS: Readonly<Record<string, string>> = {
@@ -54,7 +82,7 @@ export interface ToolContext {
 }
 
 export interface ToolSpec<Schema extends z.ZodObject<z.ZodRawShape>> {
-  readonly name: ToolName;
+  readonly name: AnyToolName;
   /** Short noun phrase a host shows in its tool picker. Under 40 characters, no dash. */
   readonly title: string;
   readonly description: string;
@@ -182,7 +210,20 @@ const appsFeedbackTool = feedbackToolFor(APPS_SURFACE);
 
 export const TOOLS: readonly AnyToolSpec[] = [describeTool, executeReadTool, executeWriteTool, youtubeSearchTool, youtubeTranscriptTool, feedbackTool];
 /** The /mcp/apps surface: named, typed tools only, for directories that refuse a program runner. */
-export const APPS_TOOLS: readonly AnyToolSpec[] = [appsSearchTool, appsTranscriptTool, appsFeedbackTool];
+export const APPS_TOOLS: readonly AnyToolSpec[] = [
+  appsSearchTool,
+  appsTranscriptTool,
+  appsMentionsTool,
+  appsMomentumTool,
+  appsSponsorsTool,
+  appsRecommendationsTool,
+  appsEpisodesTool,
+  appsListMonitorsTool,
+  appsListAlertsTool,
+  appsCreateMonitorTool,
+  appsUpdateMonitorTool,
+  appsFeedbackTool,
+];
 
 async function execute(source: string, { sandbox, call }: ToolContext): Promise<ToolResult> {
   if (sandbox === null) return errorResult(sandboxUnavailable());

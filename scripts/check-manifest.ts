@@ -13,8 +13,19 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { SRC, createApiClient } from '../src/api.ts';
 import { MAX_INSTRUCTIONS, METHODS, SCRIPTED_SPEND, referenceText } from '../src/reference.ts';
-import { FEEDBACK_CATEGORIES, SERVER_INSTRUCTIONS, TOOLS, TOOL_NAMES, feedbackBody, type ToolName } from '../src/tools.ts';
+import { APPS_TOOLS, FEEDBACK_CATEGORIES, SERVER_INSTRUCTIONS, TOOLS, TOOL_NAMES, feedbackBody, type AnyToolName, type AnyToolSpec } from '../src/tools.ts';
 import { youtubeSearchTool, youtubeTranscriptTool } from '../src/read-tools.ts';
+import {
+  appsCreateMonitorTool,
+  appsEpisodesTool,
+  appsListAlertsTool,
+  appsListMonitorsTool,
+  appsMentionsTool,
+  appsMomentumTool,
+  appsRecommendationsTool,
+  appsSponsorsTool,
+  appsUpdateMonitorTool,
+} from '../src/apps-tools.ts';
 import server from '../server.json' with { type: 'json' };
 
 const arg = process.argv[2] ?? 'https://api.arcmira.com/v1/openapi.json';
@@ -120,12 +131,21 @@ function checkBody(label: string, operation: Operation, body: Record<string, unk
 }
 
 /** Each tool's effect hints, readOnly, destructive, idempotent and openWorld, and why. */
-const HINTS: Record<ToolName, { hints: readonly [boolean, boolean, boolean, boolean]; why: string }> = {
+const HINTS: Record<AnyToolName, { hints: readonly [boolean, boolean, boolean, boolean]; why: string }> = {
   arcmira_describe: { hints: [true, false, true, false], why: 'reference lookup reads no indexed content and starts nothing' },
   arcmira_execute_read: { hints: [true, false, false, true], why: 'every request carries the read-only mark, so the API refuses a Premium transcript or translation' },
   arcmira_execute_write: { hints: [false, true, false, true], why: 'it changes existing monitors' },
   arcmira_youtube_search: { hints: [true, false, true, true], why: 'one search read over public videos' },
   arcmira_youtube_transcript: { hints: [true, false, true, true], why: 'it reads captions or a transcript the account owns and never starts a transcription' },
+  arcmira_entity_mentions: { hints: [true, false, true, true], why: 'reads chronological mentions over public videos' },
+  arcmira_entity_momentum: { hints: [true, false, true, true], why: 'reads mention trend metrics over public videos' },
+  arcmira_channel_sponsors: { hints: [true, false, true, true], why: 'reads recurring sponsors over public videos' },
+  arcmira_recommendations: { hints: [true, false, true, true], why: 'reads sponsored and organic recommendations over public videos' },
+  arcmira_channel_episodes: { hints: [true, false, true, true], why: 'reads indexed episode listings and coverage over public channels' },
+  arcmira_list_monitors: { hints: [true, false, true, false], why: 'reads only monitors, trackers and Slack workspaces on the caller account' },
+  arcmira_list_alerts: { hints: [true, false, true, false], why: 'reads only alert history on the caller account' },
+  arcmira_create_monitor: { hints: [false, false, false, true], why: 'creates a new monitor that delivers outbound email, Slack or webhook alerts' },
+  arcmira_update_monitor: { hints: [false, true, false, true], why: 'changes an existing monitor and its outbound delivery targets' },
   arcmira_feedback: { hints: [false, false, false, false], why: 'each call stores a new feedback record' },
 };
 
@@ -136,7 +156,10 @@ function pathMatches(template: string, actual: string): boolean {
   return new RegExp(`^${template.replace(/\{[^}]+\}/g, '[^/]+')}$`).test(actual);
 }
 
-for (const tool of TOOLS) {
+const ALL_TOOLS: readonly AnyToolSpec[] = [...TOOLS, ...APPS_TOOLS.filter((t) => !TOOLS.some((base) => base.name === t.name))];
+const ALL_TOOL_NAMES = ALL_TOOLS.map((t) => t.name);
+
+for (const tool of ALL_TOOLS) {
   const label = `tool ${tool.name}`;
   if (tool.title.length === 0 || tool.title.length >= 40) fail(`${label}: title missing or 40 characters or more`);
   if (/[—–-]/.test(tool.title)) fail(`${label}: dash in title`);
@@ -157,15 +180,15 @@ for (const tool of TOOLS) {
     fail(`${label}: readOnly, destructive, idempotent and openWorld hints must be ${expected.hints.join(', ')}: ${expected.why}`);
   if (!tool.name.startsWith('arcmira_')) fail(`${label}: tool names carry the arcmira_ prefix`);
 }
-for (const tool of [youtubeSearchTool, youtubeTranscriptTool]) {
+for (const tool of APPS_TOOLS) {
   const inputs = Object.entries((z.toJSONSchema(tool.inputSchema) as { properties?: Record<string, { description?: string }> }).properties ?? {});
   for (const [where, text] of [['title', tool.title], ['description', tool.description], ...inputs.map(([name, p]) => [`input ${name}`, p.description ?? ''])]) {
     const word = DIRECTORY_WORDS.exec(text)?.[0];
     if (word) fail(`tool ${tool.name} ${where}: "${word}" is a pricing, plan or trial word, which OpenAI's directory does not allow`);
-    for (const other of TOOL_NAMES) if (other !== tool.name && text.includes(other)) fail(`tool ${tool.name} ${where}: names ${other}; a plain tool says what it does, not what another tool does`);
+    for (const other of ALL_TOOL_NAMES) if (other !== tool.name && text.includes(other)) fail(`tool ${tool.name} ${where}: names ${other}; a plain tool says what it does, not what another tool does`);
   }
 }
-for (const [where, text] of [['server instructions', SERVER_INSTRUCTIONS], ['reference', referenceText()], ...TOOLS.map((t) => [t.name, t.description])]) {
+for (const [where, text] of [['server instructions', SERVER_INSTRUCTIONS], ['reference', referenceText()], ...ALL_TOOLS.map((t) => [t.name, t.description])]) {
   if (SCRIPTED_SPEND.test(text)) fail(`${where}: scripts what to ask or say about spend (${text.match(SCRIPTED_SPEND)![0]})`);
 }
 if (SERVER_INSTRUCTIONS.includes('—')) fail('server instructions: em dash');
@@ -307,16 +330,70 @@ for (const [name, call] of Object.entries(SAMPLE_CALLS)) {
 }
 
 /** The plain tools call v1 through the server's own ApiClient; replay each with every input set, through a recording fetch. */
-const PLAIN_CALLS = [
+const PLAIN_CALLS: ReadonlyArray<{ tool: AnyToolSpec; input: Record<string, unknown> }> = [
   { tool: youtubeSearchTool, input: { query: 'Ramp', channel: [TBPN], about: ['ent_14'], by: ['ent_99'], kind: ['sponsored', 'mention'], after: '2026-01-01', before: '2026-09-01', source: 'creator_captions', limit: 5 } },
   { tool: youtubeTranscriptTool, input: { video: 'https://youtu.be/dQw4w9WgXcQ', start: 60, language: 'de,en' } },
-] as const;
+  { tool: appsMentionsTool, input: { entity: 'ent_14', channel: TBPN, mode: 'appearances', after: '2026-01-01', before: '2026-09-01', limit: 10, cursor: 'c' } },
+  { tool: appsMomentumTool, input: { entity: 'ent_14', days: 30 } },
+  { tool: appsSponsorsTool, input: { channel: TBPN, min_ad_reads: 3, status: 'active', limit: 10 } },
+  { tool: appsRecommendationsTool, input: { entity: 'ent_14', kind: 'organic', channel: TBPN, after: '2026-01-01', before: '2026-09-01', limit: 10, cursor: 'c' } },
+  { tool: appsEpisodesTool, input: { channel: TBPN, after: '2026-01-01', before: '2026-09-01', limit: 10, cursor: 'c', include_coverage: true } },
+  { tool: appsListMonitorsTool, input: { monitor_id: 'mon_1', include_slack: true } },
+  { tool: appsListAlertsTool, input: { since: '2026-11-24T10:00:00.000Z', limit: 25 } },
+  { tool: appsListAlertsTool, input: { monitor_id: 'mon_1', limit: 25 } },
+  {
+    tool: appsCreateMonitorTool,
+    input: {
+      name: 'Competitors',
+      notify_frequency: 'daily',
+      entities: ['ent_14'],
+      exact_names: [{ name: 'Acme Robotics', type: 'organization' }, { name: TBPN, type: 'channel' }],
+      person_match_mode: 'both',
+      notify_emails: ['a@example.com'],
+      notify_slack: true,
+      slack_integration_id: 'si_1',
+      slack_channel_id: 'C1',
+      notify_webhook: false,
+      webhook_url: 'https://example.com/hook',
+      digest_day: 'monday',
+      digest_time: '09:00',
+    },
+  },
+  {
+    tool: appsUpdateMonitorTool,
+    input: {
+      monitor_id: 'mon_1',
+      paused: true,
+      notify_frequency: 'hourly',
+      add_entities: ['ent_14'],
+      add_exact_names: [{ name: 'Acme Robotics', type: 'organization' }],
+      person_match_mode: 'both',
+    },
+  },
+];
 const realFetch = globalThis.fetch;
 for (const { tool, input } of PLAIN_CALLS) {
   const urls: Array<{ url: URL; method: string; body: Record<string, unknown> | null }> = [];
   globalThis.fetch = (async (target: string | URL | Request, init?: RequestInit) => {
-    urls.push({ url: new URL(String(target)), method: (init?.method ?? 'GET').toLowerCase(), body: null });
-    return Response.json({ chunks: [], state: 'ready', video: { id: 'dQw4w9WgXcQ' }, lines: [] });
+    urls.push({ url: new URL(String(target)), method: (init?.method ?? 'GET').toLowerCase(), body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
+    return Response.json({
+      chunks: [],
+      state: 'ready',
+      video: { id: 'dQw4w9WgXcQ' },
+      lines: [],
+      mentions: [],
+      verdict: 'flat',
+      sponsors: [],
+      recommendations: [],
+      episodes: [],
+      channel: { youtube_channel_id: TBPN },
+      monitors: [],
+      trackers: [],
+      integrations: [],
+      alerts: [],
+      monitor: { id: 'mon_1', name: 'Competitors' },
+      results: [],
+    });
   }) as typeof fetch;
   try {
     const parsed = (tool.inputSchema as z.ZodType).parse(input) as never;
@@ -338,6 +415,7 @@ function checkRequests(label: string, urls: Array<{ url: URL; method: string; bo
     if (body !== null) checkBody(label, match.operation, body);
     const documented = new Set((match.operation.parameters ?? []).filter((p) => p.in === 'query').map((p) => p.name));
     for (const key of url.searchParams.keys()) {
+      if (key === 'src' && NO_SRC.has(match.operation.operationId)) continue;
       if (!documented.has(key)) fail(`${label}: sends ${key} to ${match.operation.operationId}, which does not document it`);
     }
     const src = (match.operation.parameters ?? []).find((p) => p.name === 'src' && p.in === 'query');

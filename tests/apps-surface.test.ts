@@ -3,19 +3,27 @@ import assert from 'node:assert/strict';
 import { callTool, listTools, type ToolReply } from './handler.ts';
 import worker from '../src/index.ts';
 import { challenge } from '../src/auth.ts';
-import { planFree } from '../src/surface.ts';
+import { ACCOUNT_LINKS, planFree } from '../src/surface.ts';
 
 /**
- * /mcp/apps is the store surface, and store agreements forbid an upsell. Every refusal and note it can return goes
- * through here with the API's worst wording, and none may name a plan or carry a link other than a YouTube watch link.
- * /mcp keeps the API's words and unlocks.
+ * /mcp/apps is the store surface, and store agreements forbid upsells, tier names, prices and
+ * checkout links. Every refusal and note it can return goes through here with the API's worst
+ * wording, and none may name a tier, price or offer, or carry any link besides a YouTube watch
+ * link or the six vetted informational Arcmira account pages. /mcp keeps the API's words and unlocks.
  */
 
 const VIDEO = 'dQw4w9WgXcQ';
-/** A plan name, also inside a snake_case name like filter_requires_paid or arcmira_premium. */
-const PLAN = /(?<![a-z])(?:pro\+?|premium|free|paid|upgrad\w*|trials?)(?![a-z])/i;
+const TBPN = 'UC-DRzaGnL_vtBUpCFH5M0tg';
+/** A tier name, price or upsell word, also inside a snake_case name like filter_requires_paid or arcmira_premium. */
+const PLAN = /(?<![a-z])(?:pro\+?|premium|free|paid|upgrad\w*|trials?|pricing|buy\w*|purchas\w*|checkout|subscri\w*|discount\w*|coupon\w*|promo(?:s|\s?codes?)?)(?![a-z])|[$€£]\s?\d|\d\s?%\s?off(?![a-z])/i;
+/** Exact informational Arcmira account URLs permitted in authored entitlement boundaries (never /pricing or query-tagged URLs). */
+const ALLOWED_ACCOUNT_LINK = new RegExp(
+  `^(?:${Object.values(ACCOUNT_LINKS)
+    .map((url) => url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|')})$`,
+);
 /** A link that is not a YouTube watch link, with or without its scheme. */
-const OTHER_LINK = /https?:\/\/(?!(?:www\.)?youtube\.com\/watch\?)\S+|(?<![\w.])(?!(?:www\.)?youtube\.com\/watch\?)(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|dev|app)(?![a-z0-9-])/i;
+const OTHER_LINK = /https?:\/\/(?!(?:www\.)?youtube\.com\/watch\?)\S+|(?<![\w.])(?!(?:www\.)?youtube\.com\/watch\?)(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|dev|app)(?![a-z0-9-])/gi;
 /**
  * The one plan word apps may carry: the transcript kind arcmira_premium, as a value of the search tool's source filter
  * (its enum and the description that names its values) or of a result's source field, and nowhere else.
@@ -45,6 +53,11 @@ const REFUSALS: Record<string, Refusal> = {
   },
   quota: { status: 402, error: { type: 'quota_exceeded', code: 'quota_exceeded', gate: 'rows', unlock: pro, details: { limit: { kind: 'plan_credits', used: 1000, limit: 1000 } }, message: 'This account has used its 1,000 plan credits this month. Open unlock.url to start a 7-day Pro trial.' } },
   member_limit: { status: 402, error: { type: 'quota_exceeded', code: 'member_limit', gate: 'rows', message: "The included credits are used and this person's $20 monthly on-demand limit is reached; both reset on 2026-12-01. An admin raises the limit on the Team page at https://arcmira.com/dashboard/members." } },
+  on_demand_paused: { status: 402, error: { type: 'quota_exceeded', code: 'on_demand_paused', gate: 'rows', message: 'On-demand usage is paused because a payment for an on-demand invoice was declined. Update your card at https://arcmira.com/dashboard/billing.' } },
+  spend_limit: { status: 402, error: { type: 'quota_exceeded', code: 'spend_limit_exceeded', gate: 'rows', details: { limit: { resets_at: '2026-12-01T00:00:00Z' } }, message: 'Monthly on-demand spend limit reached. Raise it at https://arcmira.com/dashboard/spending.' } },
+  tracker_limit: { status: 403, error: { type: 'permission_error', code: 'tracker_limit_reached', gate: 'plan', unlock: pro, message: 'This plan holds no more trackers. Upgrade to Pro for more.' } },
+  recipient_limit: { status: 403, error: { type: 'permission_error', code: 'recipient_upgrade_required', gate: 'plan', unlock: pro, message: 'Free includes one additional email recipient. Upgrade to Pro for up to 20.' } },
+  recommendations_gate: { status: 403, error: { type: 'permission_error', code: 'recommendations_not_enabled', gate: 'plan', unlock: { ...pro, tier: 'pro_plus' }, message: 'Commercial data requires Pro+.' } },
   feature: { status: 403, error: { type: 'permission_error', code: 'feature_not_available', gate: 'plan', unlock: { ...pro, tier: 'pro_plus' }, message: 'Sponsor reads require Pro+. Open unlock.url to start Pro+.' } },
   future_wording: { status: 403, error: { type: 'permission_error', code: 'feature_not_available', gate: 'plan', message: `${FUTURE_WORDING} Sponsor reads are not available for this key.` } },
   api: { status: 403, error: { type: 'permission_error', code: 'api_not_enabled', gate: 'plan', unlock: pro, message: 'API access requires Pro. Open unlock.url to start a 7-day Pro trial.' } },
@@ -73,11 +86,20 @@ const OFFER_FIELDS_KEPT = { options: [{ id: 'ent_1', label: 'The Free Press' }],
 const refusal = ({ status, error, body }: Refusal) =>
   Response.json({ ...body, error: { doc_url: `https://arcmira.com/docs/errors#${error.code}`, request_id: 'req_fixture', ...error } }, { status });
 
-/** Every apps route that forwards an API answer: search, a search filter's name lookup, a transcript, feedback. */
+/** Every apps route that forwards an API answer. */
 const ROUTES: Array<{ name: string; tool: string; args: Record<string, unknown>; path: string }> = [
   { name: 'search', tool: 'arcmira_youtube_search', args: { query: 'stablecoins' }, path: '/v1/search' },
   { name: 'search filter lookup', tool: 'arcmira_youtube_search', args: { query: 'stablecoins', channel: ['Example Show'] }, path: '/v1/entities/resolve' },
   { name: 'transcript', tool: 'arcmira_youtube_transcript', args: { video: VIDEO }, path: `/v1/transcripts/${VIDEO}` },
+  { name: 'mentions', tool: 'arcmira_entity_mentions', args: { entity: 'ent_14' }, path: '/v1/mentions' },
+  { name: 'momentum', tool: 'arcmira_entity_momentum', args: { entity: 'ent_14' }, path: '/v1/entities/ent_14/momentum' },
+  { name: 'sponsors', tool: 'arcmira_channel_sponsors', args: { channel: TBPN }, path: `/v1/channels/${TBPN}/sponsors` },
+  { name: 'recommendations', tool: 'arcmira_recommendations', args: { entity: 'ent_14' }, path: '/v1/recommendations' },
+  { name: 'episodes', tool: 'arcmira_channel_episodes', args: { channel: TBPN }, path: `/v1/channels/${TBPN}/videos` },
+  { name: 'list monitors', tool: 'arcmira_list_monitors', args: {}, path: '/v1/monitors' },
+  { name: 'list alerts', tool: 'arcmira_list_alerts', args: {}, path: '/v1/alerts' },
+  { name: 'create monitor', tool: 'arcmira_create_monitor', args: { name: 'Watchlist', notify_frequency: 'daily' }, path: '/v1/monitors' },
+  { name: 'update monitor', tool: 'arcmira_update_monitor', args: { monitor_id: 'mon_1', paused: true }, path: '/v1/monitors/mon_1' },
   { name: 'feedback', tool: 'arcmira_feedback', args: { category: 'other', note: 'test' }, path: '/v1/feedback' },
 ];
 
@@ -124,8 +146,12 @@ function exempt({ path, text }: Text): string {
 
 function assertPlanFree(found: Text[], where: string) {
   for (const { path, text } of found) {
-    assert.doesNotMatch(exempt({ path, text }), PLAN, `${where} at ${path.join('.')}: ${text}`);
-    assert.doesNotMatch(exempt({ path, text }), OTHER_LINK, `${where}: ${text}`);
+    const check = exempt({ path, text });
+    assert.doesNotMatch(check, PLAN, `${where} at ${path.join('.')}: ${text}`);
+    for (const [link] of check.matchAll(OTHER_LINK)) {
+      const clean = link.replace(/[.,;:!?)]+$/, '');
+      assert.ok(ALLOWED_ACCOUNT_LINK.test(clean), `${where} has disallowed link ${link} in: ${text}`);
+    }
     assert.doesNotMatch(text, /\s{2}/, `${where} has a double space: ${text}`);
     assert.ok(!GATE_FIELDS.includes(text), `${where} carries ${text}`);
   }
@@ -147,15 +173,69 @@ describe('/mcp/apps names no plan, price or offer', () => {
     }
   });
 
-  it('says the approved sentence and a neutral code for each gate', async () => {
+  it('says the approved factual sentence and a neutral code for each gate', async () => {
     const error = async (name: string, route = ROUTES[0]!) =>
       errorOf(await replyFor(route.tool, route.args, (url) => (url.pathname === route.path ? refusal(REFUSALS[name]!) : Response.json({}))));
-    assert.deepEqual(await error('filter_before'), { type: 'permission_error', param: 'before', request_id: 'req_fixture', code: 'filter_unavailable', message: "The before filter isn't available here. Search again without it." });
-    assert.equal((await error('filter_source')).message, "The source filter isn't available here. Search again without it.");
-    assert.deepEqual(await error('freshness'), { type: 'permission_error', param: 'after', request_id: 'req_fixture', code: 'outside_date_range', message: 'Results here cover videos published up to 2026-10-11. Set after to 2026-10-11 or earlier.' });
-    assert.equal((await error('quota')).message, 'This account is out of Arcmira credits for now.');
-    assert.equal((await error('member_limit')).message, 'This account is out of Arcmira credits for now.');
+    assert.deepEqual(await error('filter_before'), {
+      type: 'permission_error',
+      param: 'before',
+      request_id: 'req_fixture',
+      code: 'filter_unavailable',
+      message: 'Your current plan does not include the before filter. Search again without it, or review plan entitlements at https://arcmira.com/dashboard',
+    });
+    assert.equal(
+      (await error('filter_source')).message,
+      'Your current plan does not include the source filter. Search again without it, or review plan entitlements at https://arcmira.com/dashboard',
+    );
+    assert.deepEqual(await error('freshness'), {
+      type: 'permission_error',
+      param: 'after',
+      request_id: 'req_fixture',
+      code: 'outside_date_range',
+      message: 'Your current plan covers videos published up to 2026-10-11. Set after to 2026-10-11 or earlier, or view plan coverage at https://arcmira.com/dashboard',
+    });
+    assert.equal(
+      (await error('quota')).message,
+      'This account has reached its current credit or usage limit. Check credit balance and usage settings at https://arcmira.com/dashboard/spending',
+    );
+    assert.equal(
+      (await error('spend_limit')).message,
+      'This account has reached its current credit or usage limit (resets 2026-12-01). Check credit balance and usage settings at https://arcmira.com/dashboard/spending',
+    );
+    assert.equal(
+      (await error('member_limit')).message,
+      "This member's monthly usage limit for the account has been reached. An account admin can review member limits at https://arcmira.com/dashboard/members",
+    );
+    assert.deepEqual(await error('on_demand_paused'), {
+      type: 'quota_exceeded',
+      request_id: 'req_fixture',
+      code: 'usage_paused',
+      message: 'Account usage is paused after a declined payment. An account admin can review payment status at https://arcmira.com/dashboard/billing',
+    });
+    assert.equal(
+      (await error('tracker_limit')).message,
+      'Your current plan has reached its tracker limit. Remove an existing tracker or review account limits at https://arcmira.com/monitors',
+    );
+    assert.equal((await error('recipient_limit')).code, 'recipient_limit_reached');
+    assert.equal(
+      (await error('recipient_limit')).message,
+      'The requested email recipient count exceeds your current plan allowance. Review account limits at https://arcmira.com/monitors',
+    );
+    assert.equal((await error('recommendations_gate')).code, 'not_available');
+    assert.equal(
+      (await error('recommendations_gate')).message,
+      'Full sponsor and recommendation data is not included on your current plan. View plan entitlements at https://arcmira.com/dashboard',
+    );
+    assert.equal((await error('pagination')).code, 'pagination_unavailable');
+    assert.equal(
+      (await error('pagination')).message,
+      'Results beyond the initial slice are not included on your current plan. View plan entitlements at https://arcmira.com/dashboard',
+    );
     assert.equal((await error('premium_quality')).code, 'not_available');
+    assert.equal(
+      (await error('premium_quality')).message,
+      'This feature is not included on your current plan. View plan entitlements at https://arcmira.com/dashboard',
+    );
     assert.equal((await error('future_wording')).message, 'Sponsor reads are not available for this key.', 'only the plain sentence of a new wording passes');
     assert.equal((await error('rate')).message, 'Too many requests. Retry after 5 seconds.', 'a refusal with no offer keeps its words');
     assert.equal((await error('no_key')).message, 'The key sent has been revoked.');
@@ -199,16 +279,16 @@ describe('/mcp/apps names no plan, price or offer', () => {
     const answer = (body: Record<string, unknown>) => replyFor(search.tool, search.args, () => Response.json(body));
 
     const matched = bodyOf(await answer({ chunks: [chunk], window: { after: '2026-08-12T00:00:00Z', before: null }, note: `${cut} ${hit}`, ...gate }));
-    assert.equal(matched.note, `These results cover videos published from 2026-08-12 to 2026-10-11. ${hit}`);
+    assert.equal(matched.note, `These results cover videos published from 2026-08-12 to 2026-10-11. View plan coverage at https://arcmira.com/dashboard ${hit}`);
     assert.deepEqual([matched.freshness, matched.unlock, matched.access], [undefined, undefined, undefined]);
 
     const none = bodyOf(await answer({ chunks: [], window: { after: '2026-08-12T00:00:00Z', before: null }, note: `No match before 2026-10-11. ${cut} ${hit} Or move after earlier.`, ...gate }));
-    assert.equal(none.note, `Nothing matched in videos published from 2026-08-12 to 2026-10-11. ${hit} Or move after earlier.`);
+    assert.equal(none.note, `Nothing matched in videos published from 2026-08-12 to 2026-10-11. View plan coverage at https://arcmira.com/dashboard ${hit} Or move after earlier.`);
     const noneThenHit = bodyOf(await answer({ chunks: [], window: { after: '2026-08-12T00:00:00Z', before: null }, note: `No match before 2026-10-11. ${hit}`, ...gate }));
-    assert.equal(noneThenHit.note, `Nothing matched in videos published from 2026-08-12 to 2026-10-11. ${hit}`, 'one space between sentences');
+    assert.equal(noneThenHit.note, `Nothing matched in videos published from 2026-08-12 to 2026-10-11. View plan coverage at https://arcmira.com/dashboard ${hit}`, 'one space between sentences');
 
     const open = bodyOf(await answer({ chunks: [chunk], window: { after: null, before: null }, note: cut, ...gate }));
-    assert.equal(open.note, 'These results cover videos published up to 2026-10-11.');
+    assert.equal(open.note, 'These results cover videos published up to 2026-10-11. View plan coverage at https://arcmira.com/dashboard');
 
     const openNone = bodyOf(await answer({ chunks: [], window: { after: null, before: null }, note: `No match before 2026-10-11. ${cut}`, ...gate }));
     assert.equal(openNone.note, 'No match before 2026-10-11.', 'no unapproved dates sentence when no after date is known');
@@ -235,7 +315,7 @@ describe('/mcp/apps names no plan, price or offer', () => {
     assert.deepEqual(body.resolved, [{ filter: 'about', name: 'Example Co', matched: 'Example Co', id: 'ent_1', assumed: 'Most appearances.' }]);
     assert.equal(body.note, undefined);
 
-    const feedback = ROUTES[3]!;
+    const feedback = ROUTES.at(-1)!;
     const recorded = await replyFor(feedback.tool, feedback.args, () => Response.json({ feedback_id: 42, note: FUTURE_WORDING, unlock: pro }, { status: 201 }));
     assert.deepEqual(recorded.result.structuredContent, { feedback_id: 42, recorded: true });
   });

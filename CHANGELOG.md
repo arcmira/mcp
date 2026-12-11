@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.28: /mcp/apps expands to twelve typed tools
+
+`/mcp/apps` now exposes twelve individual, typed tools covering transcript search, full transcripts, chronological mentions, entity momentum, channel sponsors, recommendations, indexed channel episodes, monitor management, alerts and feedback, with no JavaScript program runner. This follows the API update of 2026-12-10 that accepts `?listing=` resource tags on `/mcp/apps`.
+
+- Added nine typed tools on `/mcp/apps`: `arcmira_entity_mentions`, `arcmira_entity_momentum`, `arcmira_channel_sponsors`, `arcmira_recommendations`, `arcmira_channel_episodes`, `arcmira_list_monitors`, `arcmira_list_alerts`, `arcmira_create_monitor` and `arcmira_update_monitor`. Each tool resolves entity and channel names automatically before querying or writing, stops with options on ambiguity, and carries explicit `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` annotations.
+- Every read-only tool on `/mcp/apps` sends `x-arcmira-read-only: 1` on its upstream requests and call record; `arcmira_create_monitor`, `arcmira_update_monitor` and `arcmira_feedback` omit the read-only mark and send fresh `Idempotency-Key` headers on writes.
+- `/mcp/apps` OAuth metadata now requests `read`, `offline_access`, `recommendations:read`, `monitors:write` and `trackers:write`, and echoes a valid `?listing=<tag>` query parameter through `WWW-Authenticate` and `/.well-known/oauth-protected-resource/mcp/apps`.
+- Updated `/mcp/apps` entitlement boundaries to return factual messages linking only to informational Arcmira account pages (`https://arcmira.com/dashboard`, `https://arcmira.com/monitors`, `https://arcmira.com/dashboard/spending`, `https://arcmira.com/dashboard/billing`, `https://arcmira.com/dashboard/members` and `https://arcmira.com/dashboard/integrations`), while continuing to strip tier names, prices, upsell copy and unapproved URLs from upstream text.
+- `/mcp` is unchanged: six tools, server card, server instructions and skills remain identical.
+
 ## 0.10.27: the skills are served over MCP
 
 Claude Code v2.1.331 and later, and claude.ai, list skills that an MCP server serves through the skills extension (`io.modelcontextprotocol/skills`). The plugin's eleven skills now reach a host that connects to `/mcp`, with no plugin install.
