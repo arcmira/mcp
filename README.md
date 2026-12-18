@@ -126,30 +126,28 @@ use arcmira: send feedback that I need the full catalogue of 200 specific fintec
 
 ## Why transcripts matter
 
-YouTube auto-captions misspell roughly 1 in 4 spoken company, person, and technical names and include zero speaker names.
+YouTube auto-captions misspell more than 1 in 5 spoken company, person, and technical names and include zero speaker names.
 
-- **167-video name comparison:** Across 167 tech and finance videos (~400 tracked names), deterministic canonical-spelling alignment records **1,687 wins for Arcmira Premium vs 81 for YouTube auto-captions (~21:1)** ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
-- **24-clip held-out audio benchmark:** Across 24 pre-registered clips from 24 distinct channels (16.0 min, 3,139 words, deterministic timestamps, 3 private/captionless videos excluded, adjudicated by blind direct-audio listening + disagreement re-listen):
+- **167-video name comparison:** Across 167 tech and finance videos (~400 tracked names), canonical-spelling alignment records **1,687 wins for Arcmira Premium vs 81 for YouTube auto-captions (~21:1)** ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
+- **40-clip audio check:** Across 40 pre-registered clips from 24 channels (26.7 min, 5,286 words, 161 entities, verified directly against the audio):
 
-| Metric (24 held-out clips, 24 channels) | YouTube auto-captions (`asr-en`) | Arcmira Premium | Delta |
+| Metric (40 audio-verified clips) | YouTube auto-captions (`asr-en`) | Arcmira Premium | Delta |
 | --- | --- | --- | --- |
-| Proper-noun & acronym recall (76 entities) | 73.7% (56/76) | **94.7% (72/76)** | **16-0** head-to-head (-80% misses) |
-| Wrong-word substitution rate (3,139 words) | 1.98% (62 words) | **0.99% (31 words)** | **-50%** (95% CI +0.35 to +1.84 pp) |
-| Clean-read WER (stutters normalized, 3,033 words) | 5.41% | **3.96%** | **-27%** (verbatim WER: 6.28% vs 6.18%*) |
-| Named speaker attribution (24 clips) | 0.0% (0/24) | **91.7% (22/24)** | +91.7 pp |
-| Multi-speaker turn recall (35 floor turns, 12 clips) | 22.9% (8/35) | **85.7% (30/35)** | **3.7x** (69.4% vs 18.4% incl. backchannels) |
+| Proper-noun & acronym recall (161 entities) | 78.3% (126/161) | **95.7% (154/161)** | **28-0** head-to-head (-80% misses) |
+| Wrong-word substitution rate (5,286 words) | 2.27% (120 words) | **1.10% (58 words)** | **-52%** wrong words |
+| Clean-read WER (5,111 words) | 6.10% | **4.93%** | **-19%** (verbatim: 6.83% vs 6.56%) |
+| Named speaker attribution (40 clips) | 0.0% (0/40) | **95.0% (38/40)** | +95.0 pp |
 
-*\*Premium intentionally smooths stutters and verbal tics (such as repeated "the, the" or "you know") into clean-read prose, which adds deletions in strict verbatim scoring while cutting wrong-word substitutions in half.*
-
-Real diffs from the held-out clips (click any timestamp to verify by ear):
+Real diffs from the clips (click any timestamp to verify by ear):
 
 | Clip | YouTube auto-captions (`asr-en`) | Arcmira Premium |
 | --- | --- | --- |
 | [Lenny's Podcast (5:00)](https://arcmira.com/watch?v=PoJ1vTdHpks&t=300) | `work OS s., Verscell, Replet ... skim, arbback ... B2B SAS` *(no speakers)* | `Lenny Rachitsky:` **`WorkOS`, `Vercel`, `Replit` ... `SCIM`, `RBAC` ... `B2B SaaS`** |
 | [a16z (5:00)](https://arcmira.com/watch?v=dhyhR4Bzc0I&t=300) | `Amadeas ... Glengary, Glenn Ross ... Gold mine ... Tom Seville started Sevil Systems` | `Alex Rampell:` **`Amadeus` ... `Glengarry Glen Ross` ... `Goldmine` ... `Tom Siebel started Siebel Systems`** |
 | [All-In Podcast (5:00)](https://arcmira.com/watch?v=2OzpWVlt5Ok&t=300) | `jamaath ... potato chips fresh and also on bis ... those B are too like Brey` *(0 breaks across 3 speakers)* | `Jason Calacanis:` **`Chamath` ... `creme fraiche`** -> `David Sacks:` **`those blinis are too like bready`** |
+| [TBPN (23:09)](https://arcmira.com/watch?v=RkW0IIxfWNg&t=1389) | `start harvesting exactly` *(dropped **`Dyson sphere`** entirely)* · [12:25](https://arcmira.com/watch?v=TJnGWCITRIk&t=745): `Daria` (2x), `Cal-she` | `Jordi Hays:` **`Dyson sphere`** · `John Coogan:` **`Dario`**, **`Kalshi`** |
 
-**Limits and failure modes:** Both evaluations are vendor-run on English tech, business, and podcast channels (not non-English or heavily accented speech) and use deterministic/audio-adjudicated references rather than a human gold set. Premium still misses some rare names, homophones, and rapid crosstalk (`RIVA 128` -> `Reva 128`, `Codex` -> `Code X`, `Groq`/`Grok`, `Cloud Code`/`Claude Code`, overlapping 1-word backchannels, loud background music, and anonymous `Speaker N` fallbacks when a voice is unidentifiable), so click the linked timestamp to verify high-stakes quotes.
+**Limits:** Vendor-run on English tech, business, and podcast channels (not non-English speech or a third-party gold set). Premium smooths verbal stutters into clean-read prose and can still miss rare names, homophones (`Groq`/`Grok`, `Engram`/`Ingram`), played clips, or heavy crosstalk, so click any timestamp to verify high-stakes quotes.
 
 ## Choose good quests
 
