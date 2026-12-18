@@ -133,9 +133,9 @@ YouTube auto-captions misspell more than 1 in 5 spoken company, person, and tech
 
 | Metric (40 audio-verified clips) | YouTube auto-captions (`asr-en`) | Arcmira Premium | Delta |
 | --- | --- | --- | --- |
-| Proper-noun & acronym recall (161 entities) | 78.3% (126/161) | **95.7% (154/161)** | **28-0** head-to-head (-80% misses) |
-| Wrong-word substitution rate (5,286 words) | 2.27% (120 words) | **1.10% (58 words)** | **-52%** wrong words |
-| Clean-read WER (5,111 words) | 6.10% | **4.93%** | **-19%** (verbatim: 6.83% vs 6.56%) |
+| Proper-noun & acronym recall (161 entities) | 78.3% (126/161) | **96.3% (155/161)** | **29-0** head-to-head (-83% misses) |
+| Wrong-word substitution rate (5,286 words) | 2.27% (120 words) | **1.08% (57 words)** | **-53%** wrong words |
+| Clean-read WER (5,111 words) | 6.10% | **4.89%** | **-20%** (verbatim: 6.79% vs 6.56%) |
 | Named speaker attribution (40 clips) | 0.0% (0/40) | **95.0% (38/40)** | +95.0 pp |
 
 Real diffs from the clips (click any timestamp to verify by ear):
