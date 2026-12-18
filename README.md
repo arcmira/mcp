@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://mcp.arcmira.com/mcp"><img src="https://img.shields.io/badge/MCP-mcp.arcmira.com-111111?style=flat" alt="Remote MCP server endpoint" /></a>
   <a href="https://arcmira.com/pricing"><img src="https://img.shields.io/badge/Free-300_credits%2Fmo-1f883d?style=flat" alt="Free tier 300 credits per month" /></a>
-  <a href="https://arcmira.com/docs/transcript-name-comparison"><img src="https://img.shields.io/badge/Name_accuracy-21%3A1_vs_auto--captions-0969da?style=flat" alt="21:1 proper-noun accuracy in 167-video review" /></a>
+  <a href="https://arcmira.com/docs/transcript-name-comparison"><img src="https://img.shields.io/badge/Name_accuracy-22%3A1_vs_auto--captions-0969da?style=flat" alt="22:1 proper-noun accuracy in 200-video review" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Streamable_HTTP-Apache--2.0-555555?style=flat" alt="Streamable HTTP, Apache-2.0 license" /></a>
 </p>
 
@@ -128,8 +128,8 @@ use arcmira: send feedback that I need the full catalogue of 200 specific fintec
 
 YouTube auto-captions misspell more than 1 in 5 spoken company, person, and technical names and include zero speaker names.
 
-- **167-video name comparison:** Across 167 tech and finance videos (~400 tracked names), canonical-spelling alignment records **1,687 wins for Arcmira Premium vs 81 for YouTube auto-captions (~21:1)** ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
-- **40-clip audio check:** Across 40 pre-registered clips from 24 channels (26.7 min, 5,286 words, 161 entities, verified directly against the audio):
+- **200-video name comparison:** Across 200 full business and technology videos from 43 priority channels (~1.89M words, 399 tracked names), canonical-spelling alignment records **2,486 wins for Arcmira Premium vs 111 for YouTube auto-captions (22.4:1, 95.7%)** ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
+- **40-clip direct-audio check:** Ear-verified directly against the spoken audio across 40 pre-registered clips from 24 channels (26.7 min, 5,286 words, 161 entities), measuring name recall, word accuracy, and speaker attribution:
 
 | Metric (40 audio-verified clips) | YouTube auto-captions (`asr-en`) | Arcmira Premium | Delta |
 | --- | --- | --- | --- |
