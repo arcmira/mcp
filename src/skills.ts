@@ -616,7 +616,7 @@ return {
     traps: [
       'Speaker labels cover part of the index. An empty `speakerIds` search is not proof they never said it: read `note`, and give what others said about them as that, not as their words.',
       'A chunk found with `speakerIds` can include other people\'s lines. Lines start with "Name: " when the speaker is known.',
-      '`search` needs a topic of two or more characters in `query`.',
+      '`search` takes a topic of two or more characters in `query`, or omit `query` when filtering by `speakerIds`, `about`, `entityIds` or `channelIds` to browse newest passages first.',
       'For the start and end of the moment, `find-quotes` and `youtube-clip-finder` read the transcript lines around the passage.',
     ],
   },
@@ -688,6 +688,67 @@ return { speaker: { id, name: e?.name ?? null, assumed, why }, as_of: hits.as_of
       'Some videos have no caption track yet (`transcript_unavailable`, `transcript_fetching`): the program marks the clip `approximate`, from the passage start plus 60 seconds. Say so, and say the words come from the search passage.',
       '`passage_url` opens the passage on arcmira.com and can start before the moment; label it as the passage, not the cut.',
       'A chunk found with `speakerIds` can include other people\'s lines. Lines start with "Name: " when the speaker is known.',
+    ],
+  },
+  {
+    name: 'youtube-clipper',
+    description: 'Use Arcmira to clip a YouTube moment from start to end seconds: a Clip Studio browser link or a local 1080p MP4 via arcmira clip.',
+    title: 'Clip a YouTube moment',
+    summary:
+      'Turns a YouTube video and its start and end seconds into a Clip Studio link in the browser or a local MP4 up to 1080p via the `arcmira` CLI. Timestamps come from the user or from `youtube-clip-finder`, `find-quotes`, `what-did-they-say`, `person-research` or `sponsor-research`. With no timestamps yet, use `youtube-clip-finder` first.',
+    asks: [
+      'clip or cut a YouTube URL from start to end seconds',
+      'open a YouTube span in Clip Studio on arcmira.com',
+      'cut a local 1080p MP4 clip with arcmira clip',
+      'launch Clip Studio paired with Local Engine (--studio)',
+    ],
+    ids: [
+      '`<videoId>` is the 11-character id in a youtube.com or youtu.be link.',
+      '`<start>` and `<end>` are whole seconds (`120`), tenths (`120.4`), or `MM:SS` / `H:MM:SS` from the start of the video. Clip Studio URLs take seconds; `arcmira clip` accepts seconds, `MM:SS`, or `H:MM:SS`.',
+    ],
+    steps: [
+      'Run the program to check the spoken lines in that span and build the Clip Studio URL. Lead with `clip_studio_url` (`https://arcmira.com/watch?v=<videoId>&clip=1&start=<start>&end=<end>&src=mcp`), which opens Clip Studio in the browser with nothing to install.',
+      `When the user wants a local MP4 up to 1080p or Clip Studio paired with Local Engine, say this line first, word for word, and go on only once the user confirms they have the rights: "${CLIP_RIGHTS}"`,
+      'Then give `local.mp4_command` (`arcmira clip <videoId> --start <start> --end <end> -o clip.mp4`) or `local.studio_command` (`arcmira clip <videoId> --start <start> --end <end> --studio`). Run a command only when the user asks; otherwise print it.',
+      'If `arcmira` is missing or has no `clip` command, give `npm install -g arcmira@latest`.',
+      'Never add browser cookies or a login to a command, and never work around an age, region, membership or private restriction. When `arcmira clip` says the video needs a sign-in, stop and tell the user.',
+    ],
+    programs: [
+      {
+        title: 'Build a Clip Studio link and local arcmira clip commands for a span',
+        code: `const VIDEO = "RbE7NdzFcfs", START = 233, END = 236;   // swap for the user's video id or URL and start/end seconds
+const RIGHTS = ${JSON.stringify(CLIP_RIGHTS)};
+let videoId = VIDEO, title = null, channel = null, lines = [];
+try {
+  const t = await arcmira.transcript(VIDEO, { start: START, end: END });
+  videoId = t.video?.id ?? VIDEO;
+  title = t.video?.title ?? null;
+  channel = t.video?.channel_name ?? null;
+  lines = (t.lines ?? []).map(l => ({ start: Math.floor(l.start), end: Math.ceil(l.end), text: l.text }));
+} catch {
+  // Captions may be unavailable; Clip Studio and local clipping still work from the video id and seconds.
+}
+return {
+  video_id: videoId, title, channel, start: START, end: END, lines,
+  clip_studio_url: \`https://arcmira.com/watch?v=\${videoId}&clip=1&start=\${START}&end=\${END}&src=mcp\`,
+  local: {
+    say_first: RIGHTS,
+    mp4_command: \`arcmira clip \${videoId} --start \${START} --end \${END} -o clip.mp4\`,
+    studio_command: \`arcmira clip \${videoId} --start \${START} --end \${END} --studio\`,
+    install_if_missing: "npm install -g arcmira@latest",
+  },
+};`,
+      },
+    ],
+    good: [
+      'Gives the Clip Studio browser link first (`clip_studio_url`), with nothing to install.',
+      'Says the rights line word for word before any local `arcmira clip` command, and waits for confirmation.',
+      'Tells the user to install `npm install -g arcmira@latest` if `arcmira` is missing or lacks `clip`, and notes that local clips never pass through Arcmira servers.',
+    ],
+    traps: [
+      '`end` counts from the start of the video, not from `start`.',
+      'Caption seconds can drift a second or two. Tell the user to check the clip on first play.',
+      'Never add browser cookies or a login, and never bypass age, region, membership or private restrictions.',
     ],
   },
 ];

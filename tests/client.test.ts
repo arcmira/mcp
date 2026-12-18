@@ -107,6 +107,36 @@ describe('the sandbox client', () => {
     assert.equal(meter.calls, 15);
   });
 
+  it('search allows omitting or blanking query when scoped by a narrowing filter, and refuses 1-char or unscoped empty queries', async () => {
+    const { urls, fetch } = recording({ chunks: [] });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+    await arcmira.search({ about: ['ent_14'], kind: ['sponsored'], limit: 3 });
+    await arcmira.search({ query: '   ', speakerIds: ['ent_99'] });
+    await arcmira.search({ channelIds: [TBPN], kind: 'sponsored' });
+    await arcmira.search({ entityIds: ['ent_14'] });
+    assert.deepEqual(
+      urls.map((u) => `${u.pathname}?${u.searchParams}`),
+      [
+        '/v1/search?about=ent_14&kind=sponsored&limit=3',
+        '/v1/search?by=ent_99&limit=5',
+        `/v1/search?channel_ids=${TBPN}&kind=sponsored&limit=5`,
+        '/v1/search?entity_ids=ent_14&limit=5',
+      ],
+    );
+    for (const bad of [
+      () => arcmira.search({}),
+      () => arcmira.search({ query: '   ' }),
+      () => arcmira.search({ kind: ['sponsored'] }),
+      () => arcmira.search({ channelIds: [] }),
+      () => arcmira.search({ query: 'a', about: ['ent_14'] }),
+      () => arcmira.search({ query: ' a ', speakerIds: ['ent_99'] }),
+      () => arcmira.search({ query: 123, about: ['ent_14'] }),
+    ]) {
+      await assert.rejects(bad, (e: Error & { code: string }) => e.code === 'invalid_query');
+    }
+    assert.equal(urls.length, 4, 'rejected queries make no upstream request');
+  });
+
   it('price reads the Premium price of a video, and quote, its old name, reads the same route', async () => {
     const paths: string[] = [];
     const fetch = async (input: string) => {

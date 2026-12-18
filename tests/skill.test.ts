@@ -74,6 +74,11 @@ test('the clip skill says the rights line, word for word, before any download st
   assert.ok(text.includes(CLIP_RIGHTS), 'states the rights line');
   assert.ok(text.indexOf(CLIP_RIGHTS) < text.indexOf('yt-dlp'), 'the rights line comes before the first yt-dlp mention');
   assert.doesNotMatch(text, /--cookies|--username|--password|--netrc/);
+
+  const clipper = readFileSync(join(ROOT, 'plugins/arcmira/skills/youtube-clipper/SKILL.md'), 'utf8');
+  assert.ok(clipper.includes(CLIP_RIGHTS), 'youtube-clipper states the rights line');
+  assert.ok(clipper.indexOf(CLIP_RIGHTS) < clipper.indexOf('arcmira clip <videoId>'), 'the rights line comes before the first arcmira clip command');
+  assert.doesNotMatch(clipper, /--cookies|--username|--password|--netrc/);
 });
 
 test('every plugin manifest carries the package version, so hosts see each release as an update', () => {

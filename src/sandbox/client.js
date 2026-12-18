@@ -238,16 +238,27 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
       return { query: body.query, context: body.context, confidence: body.confidence, best: body.best, suggested: body.suggested, ask: body.ask, candidates: body.candidates, note };
     },
     async search(options) {
-      const { query, channelIds, about, entityIds, speakerIds, kind, after, before, source, limit = 5 } = needOptions('search', options, 'arcmira.search({ query, channelIds?, about?, entityIds?, speakerIds?, kind?, after?, before?, source?, limit? })');
-      if (typeof query !== 'string' || query.length < 2) throw new ArcmiraError('search needs query, a topic or phrase of 2 or more characters', 'invalid_query');
+      const { query, channelIds, about, entityIds, speakerIds, kind, after, before, source, limit = 5 } = needOptions('search', options, 'arcmira.search({ query?, channelIds?, about?, entityIds?, speakerIds?, kind?, after?, before?, source?, limit? })');
+      if (query !== undefined && typeof query !== 'string') {
+        throw new ArcmiraError('search query must be a string of 2 or more characters, or omit it with a channelIds, about, entityIds or speakerIds filter', 'invalid_query');
+      }
+      const q = typeof query === 'string' ? query.trim() : '';
+      const channel_ids = list(channelIds, needChannelId, 'channelIds', 8);
+      const aboutIds = list(about, needEntityId, 'about', 8);
+      const entity_ids = list(entityIds, needEntityId, 'entityIds', 8);
+      const by = list(speakerIds, needEntityId, 'speakerIds', 8);
+      const hasScope = Boolean(channel_ids || aboutIds || entity_ids || by);
+      if (q.length === 1 || (q.length === 0 && !hasScope)) {
+        throw new ArcmiraError('search needs query (2 or more characters), or omit query with at least one channelIds, about, entityIds or speakerIds filter', 'invalid_query');
+      }
       const kinds = kind === undefined ? undefined : Array.isArray(kind) ? kind : [kind];
       if (kinds?.some((k) => !SEARCH_KINDS.has(k))) throw new ArcmiraError('kind is sponsored, organic or mention, or an array of them', 'invalid_kind');
       return get('/v1/search', {
-        q: query,
-        channel_ids: list(channelIds, needChannelId, 'channelIds', 8),
-        about: list(about, needEntityId, 'about', 8),
-        entity_ids: list(entityIds, needEntityId, 'entityIds', 8),
-        by: list(speakerIds, needEntityId, 'speakerIds', 8),
+        q: q || undefined,
+        channel_ids,
+        about: aboutIds,
+        entity_ids,
+        by,
         kind: kinds?.join(','),
         after: bound(after, 'after'),
         before: bound(before, 'before'),

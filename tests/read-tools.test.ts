@@ -187,6 +187,31 @@ describe('arcmira_youtube_search', () => {
     assert.match(body.call_id, /^mcpc_/);
     assert.deepEqual(JSON.parse(textOf(reply)), body);
   });
+
+  it('allows omitting or blanking query when scoped by channel, about or by, and refuses 1-char or unscoped empty queries before any request', async () => {
+    const api = upstream(() => Response.json(SEARCH_BODY));
+    const reply = await callTool('arcmira_youtube_search', { about: ['ent_14'], kind: ['sponsored'], after: '2026-01-01', limit: 3 }, api.handler);
+    assert.equal(reply.result.isError, undefined, textOf(reply));
+    assert.deepEqual(
+      api.requests.map((url) => [url.pathname, Object.fromEntries(url.searchParams)]),
+      [['/v1/search', { about: 'ent_14', kind: 'sponsored', after: '2026-01-01', limit: '3', src: 'mcp-tool' }]],
+    );
+
+    const blankApi = upstream(() => Response.json(SEARCH_BODY));
+    const blankReply = await callTool('arcmira_youtube_search', { query: '   ', by: ['ent_99'], after: '2026-01-01' }, blankApi.handler);
+    assert.equal(blankReply.result.isError, undefined, textOf(blankReply));
+    assert.equal(blankApi.requests[0]!.searchParams.get('q'), null);
+    assert.equal(blankApi.requests[0]!.searchParams.get('by'), 'ent_99');
+
+    for (const badInput of [{}, { kind: ['sponsored'] }, { query: '   ' }, { query: 'a', about: ['ent_14'] }, { query: ' a ', channel: [TBPN] }]) {
+      const badApi = upstream(() => Response.json(SEARCH_BODY));
+      const badReply = await callTool('arcmira_youtube_search', badInput, badApi.handler);
+      assert.equal(badReply.result.isError, true, JSON.stringify(badInput));
+      const body = badReply.result.structuredContent as { error: Record<string, unknown> };
+      assert.equal(body.error.code, 'invalid_query', JSON.stringify(badInput));
+      assert.deepEqual(badApi.requests, [], JSON.stringify(badInput));
+    }
+  });
 });
 
 /** A long transcript: three hours, a line every 1.4 to 3.4 seconds, so some lines share a second. */
