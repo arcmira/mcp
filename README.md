@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://mcp.arcmira.com/mcp"><img src="https://img.shields.io/badge/MCP-mcp.arcmira.com-111111?style=flat" alt="Remote MCP server endpoint" /></a>
   <a href="https://arcmira.com/pricing"><img src="https://img.shields.io/badge/Free-300_credits%2Fmo-1f883d?style=flat" alt="Free tier 300 credits per month" /></a>
-  <a href="https://arcmira.com/docs/transcript-name-comparison"><img src="https://img.shields.io/badge/Name_accuracy-21%3A1_vs_auto--captions-0969da?style=flat" alt="21:1 name accuracy in 167-video review" /></a>
+  <a href="https://arcmira.com/docs/transcript-name-comparison"><img src="https://img.shields.io/badge/Name_accuracy-21%3A1_vs_auto--captions-0969da?style=flat" alt="21:1 proper-noun accuracy in 167-video review" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Streamable_HTTP-Apache--2.0-555555?style=flat" alt="Streamable HTTP, Apache-2.0 license" /></a>
 </p>
 
@@ -126,7 +126,30 @@ use arcmira: send feedback that I need the full catalogue of 200 specific fintec
 
 ## Why transcripts matter
 
-**Arcmira Premium** is favored by SOTA AI agents **21:1** over YouTube auto-captions on disputed proper nouns across 167 tech and finance videos (`Palantir` vs `Palunteer`, `Satya Nadella` vs `Satanella`, etc) ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
+YouTube auto-captions misspell roughly 1 in 4 spoken company, person, and technical names and include zero speaker names.
+
+- **167-video name comparison:** Across 167 tech and finance videos (~400 tracked names), deterministic canonical-spelling alignment records **1,687 wins for Arcmira Premium vs 81 for YouTube auto-captions (~21:1)** ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
+- **24-clip held-out audio benchmark:** Across 24 pre-registered clips from 24 distinct channels (16.0 min, 3,139 words, deterministic timestamps, 3 private/captionless videos excluded, adjudicated by blind direct-audio listening + disagreement re-listen):
+
+| Metric (24 held-out clips, 24 channels) | YouTube auto-captions (`asr-en`) | Arcmira Premium | Delta |
+| --- | --- | --- | --- |
+| Proper-noun & acronym recall (76 entities) | 73.7% (56/76) | **94.7% (72/76)** | **16-0** head-to-head (-80% misses) |
+| Wrong-word substitution rate (3,139 words) | 1.98% (62 words) | **0.99% (31 words)** | **-50%** (95% CI +0.35 to +1.84 pp) |
+| Clean-read WER (stutters normalized, 3,033 words) | 5.41% | **3.96%** | **-27%** (verbatim WER: 6.28% vs 6.18%*) |
+| Named speaker attribution (24 clips) | 0.0% (0/24) | **91.7% (22/24)** | +91.7 pp |
+| Multi-speaker turn recall (35 floor turns, 12 clips) | 22.9% (8/35) | **85.7% (30/35)** | **3.7x** (69.4% vs 18.4% incl. backchannels) |
+
+*\*Premium intentionally smooths stutters and verbal tics (such as repeated "the, the" or "you know") into clean-read prose, which adds deletions in strict verbatim scoring while cutting wrong-word substitutions in half.*
+
+Real diffs from the held-out clips (click any timestamp to verify by ear):
+
+| Clip | YouTube auto-captions (`asr-en`) | Arcmira Premium |
+| --- | --- | --- |
+| [Lenny's Podcast (5:00)](https://arcmira.com/watch?v=PoJ1vTdHpks&t=300) | `work OS s., Verscell, Replet ... skim, arbback ... B2B SAS` *(no speakers)* | `Lenny Rachitsky:` **`WorkOS`, `Vercel`, `Replit` ... `SCIM`, `RBAC` ... `B2B SaaS`** |
+| [a16z (5:00)](https://arcmira.com/watch?v=dhyhR4Bzc0I&t=300) | `Amadeas ... Glengary, Glenn Ross ... Gold mine ... Tom Seville started Sevil Systems` | `Alex Rampell:` **`Amadeus` ... `Glengarry Glen Ross` ... `Goldmine` ... `Tom Siebel started Siebel Systems`** |
+| [All-In Podcast (5:00)](https://arcmira.com/watch?v=2OzpWVlt5Ok&t=300) | `jamaath ... potato chips fresh and also on bis ... those B are too like Brey` *(0 breaks across 3 speakers)* | `Jason Calacanis:` **`Chamath` ... `creme fraiche`** -> `David Sacks:` **`those blinis are too like bready`** |
+
+**Limits and failure modes:** Both evaluations are vendor-run on English tech, business, and podcast channels (not non-English or heavily accented speech) and use deterministic/audio-adjudicated references rather than a human gold set. Premium still misses some rare names, homophones, and rapid crosstalk (`RIVA 128` -> `Reva 128`, `Codex` -> `Code X`, `Groq`/`Grok`, `Cloud Code`/`Claude Code`, overlapping 1-word backchannels, loud background music, and anonymous `Speaker N` fallbacks when a voice is unidentifiable), so click the linked timestamp to verify high-stakes quotes.
 
 ## Choose good quests
 
@@ -217,7 +240,7 @@ use arcmira: create a realtime monitor called "American Dynamism" following Pala
 
 ### Transcribe any public YouTube video
 
-Check transcription pricing on any video before spending credits. Captions cost `4cr/15min`; speaker-labeled Arcmira Premium costs `60cr/15min`.
+Works on any public YouTube URL, whether or not the channel is in the search index, including on the Free plan (`300 credits/mo`). Check exact pricing with `arcmira.price(video)` before spending credits: captions cost `4cr/15min` and speaker-labeled Arcmira Premium costs `60cr/15min`.
 
 ```text
 use arcmira: quote and fetch an Arcmira Premium speaker-labeled transcript for https://www.youtube.com/watch?v=dQw4w9WgXcQ
