@@ -1,9 +1,7 @@
 # Note: Production Cloudflare Worker deployments run locally via `pnpm exec wrangler deploy`
 # (this workflow is kept as a reference template and intentionally holds no CLOUDFLARE_API_TOKEN secret).
 name: Deploy
-run-# Note: Production Cloudflare Worker deployments run locally via `pnpm exec wrangler deploy`
-# (this workflow is kept as a reference template and intentionally holds no CLOUDFLARE_API_TOKEN secret).
-name: Deploy ${{ github.ref_name }} at ${{ github.sha }}
+run-name: Deploy ${{ github.ref_name }} at ${{ github.sha }}
 
 on:
   workflow_dispatch:
