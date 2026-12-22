@@ -12,7 +12,7 @@ const OWNED = 'cdLeJU_1UH8';
 const NOT_OWNED = 'dQw4w9WgXcQ';
 const TBPN = 'UC-DRzaGnL_vtBUpCFH5M0tg';
 const APPROVED =
-  'This read would start a Premium transcript or translation, and arcmira_execute_read only reads, so nothing was charged. Run it in arcmira_execute_write. It uses credits from your plan, then your on-demand budget.';
+  'This read would start an Arcmira transcript or translation, and arcmira_execute_read only reads, so nothing was charged. Run it in arcmira_execute_write. It uses credits from your plan, then your on-demand budget.';
 
 interface Sent {
   route: string;
@@ -31,13 +31,13 @@ function api(sent: Sent[]) {
     const marked = mark !== null && mark !== '0';
     sent.push({ route: `${init?.method ?? 'GET'} ${url.pathname}${url.search.replace(/[?&]src=mcp-tool/, '')}`, mark });
     const video = url.pathname.match(/^\/v1\/transcripts\/([\w-]{11})$/)?.[1];
-    if (video && url.searchParams.get('quality') === 'premium') {
+    if (video && (url.searchParams.get('quality') === 'arcmira' || url.searchParams.get('quality') === 'premium')) {
       const owned = video === OWNED && !url.searchParams.get('language');
       if (marked && !owned)
-        return Response.json(readOnlyRefusal(READ_ONLY_MESSAGES.premium), { status: 403, headers: { 'ratelimit-limit': '20', 'ratelimit-remaining': '18', 'ratelimit-reset': '5' } });
+        return Response.json(readOnlyRefusal(READ_ONLY_MESSAGES.arcmira), { status: 403, headers: { 'ratelimit-limit': '20', 'ratelimit-remaining': '18', 'ratelimit-reset': '5' } });
       return Response.json({
         state: 'ready',
-        quality: 'premium',
+        quality: 'arcmira',
         video: { id: video },
         lines: [{ start: 0, end: 2, text: 'Hello.', speaker: 0 }],
         speakers: [{ id: 0, name: 'Speaker 1', entity_id: null }],
@@ -159,11 +159,11 @@ describe('the read-only mark follows the read-only annotation', () => {
     });
   }
 
-  it('lists arcmira_execute_read read-only and arcmira_execute_write titled for monitors and Premium transcripts', async () => {
+  it('lists arcmira_execute_read read-only and arcmira_execute_write titled for monitors and Arcmira transcripts', async () => {
     const tools = new Map((await listTools()).map((tool) => [tool.name, tool]));
     assert.equal(tools.get('arcmira_execute_read')?.annotations.readOnlyHint, true);
     assert.equal(tools.get('arcmira_execute_write')?.annotations.readOnlyHint, false);
-    assert.equal(tools.get('arcmira_execute_write')?.annotations.title, 'Monitors and Premium transcripts');
+    assert.equal(tools.get('arcmira_execute_write')?.annotations.title, 'Monitors and Arcmira transcripts');
     assert.equal(tools.size, 6);
   });
 });
@@ -178,8 +178,8 @@ await arcmira.momentum("ent_14", { days: 30 });
 await arcmira.sponsors("${TBPN}", { minAdReads: 3, status: "active", limit: 10 });
 await arcmira.recommendations("ent_14", { kind: "organic", channelId: "${TBPN}", limit: 10, cursor: "c" });
 await arcmira.episodes("${TBPN}", { limit: 10 });
-await arcmira.transcript("${NOT_OWNED}", { quality: "captions", language: "en", timestamps: false, start: 0, end: 60 });
-await arcmira.transcript("${OWNED}", { quality: "premium" });
+await arcmira.transcript("${NOT_OWNED}", { quality: "youtube", language: "en", timestamps: false, start: 0, end: 60 });
+await arcmira.transcript("${OWNED}", { quality: "arcmira" });
 await arcmira.occurrences({ channelIds: ["${TBPN}"], entityIds: ["ent_14"], videoIds: ["${NOT_OWNED}"], types: ["topic"], mode: "mentions", limit: 20 });
 await arcmira.price("${NOT_OWNED}");
 await arcmira.quote("${NOT_OWNED}");
@@ -190,16 +190,16 @@ await arcmira.monitors.list();
 await arcmira.monitors.trackers("mon_1");
 await arcmira.monitors.alerts("mon_1", { limit: 5 });
 const refused = [];
-for (const options of [{ quality: "premium" }, { quality: "premium", retry: true }, { quality: "premium", language: "ja" }]) {
+for (const options of [{ quality: "arcmira" }, { quality: "arcmira", retry: true }, { quality: "arcmira", language: "ja" }]) {
   try { await arcmira.transcript("${NOT_OWNED}", options); refused.push("served"); } catch (e) { refused.push(e.code); }
 }
-try { await arcmira.transcript("${OWNED}", { quality: "premium", language: "ja" }); refused.push("served"); } catch (e) { refused.push(e.code); }
+try { await arcmira.transcript("${OWNED}", { quality: "arcmira", language: "ja" }); refused.push("served"); } catch (e) { refused.push(e.code); }
 return {
   refused,
   raw: [
-    await raw("/v1/transcripts/${NOT_OWNED}?quality=premium"),
-    await raw("/v1/transcripts/${NOT_OWNED}?quality=premium&retry=true"),
-    await raw("/v1/transcripts/${OWNED}?quality=premium&language=ja"),
+    await raw("/v1/transcripts/${NOT_OWNED}?quality=arcmira"),
+    await raw("/v1/transcripts/${NOT_OWNED}?quality=arcmira&retry=true"),
+    await raw("/v1/transcripts/${OWNED}?quality=arcmira&language=ja"),
     await raw("/v1/transcriptions/5a1c0b9e-2f8d-4c47-9e2b-1d3f6a7b8c90"),
     await raw("/v1/transcriptions?video_id=${NOT_OWNED}"),
     await raw("/v1/transcripts/${NOT_OWNED}?refresh=true"),
@@ -228,8 +228,8 @@ describe('an arcmira_execute_read program under the mark', () => {
         `GET /v1/channels/${TBPN}/sponsors?min_ad_reads=3&status=active&limit=10`,
         `GET /v1/recommendations?entity_id=ent_14&class=organic&channel_id=${TBPN}&limit=10&cursor=c`,
         `GET /v1/channels/${TBPN}/videos?limit=10`,
-        `GET /v1/transcripts/${NOT_OWNED}?quality=captions&language=en&timestamps=false&start=0&end=60`,
-        `GET /v1/transcripts/${OWNED}?quality=premium`,
+        `GET /v1/transcripts/${NOT_OWNED}?quality=youtube&language=en&timestamps=false&start=0&end=60`,
+        `GET /v1/transcripts/${OWNED}?quality=arcmira`,
         `GET /v1/mentions/counts?channel_ids=${TBPN}&entity_ids=ent_14&video_ids=${NOT_OWNED}&entity_types=topic&mode=mentions&limit=20`,
         `GET /v1/transcripts/${NOT_OWNED}/quote`,
         `GET /v1/transcripts/${NOT_OWNED}/quote`,
@@ -239,13 +239,13 @@ describe('an arcmira_execute_read program under the mark', () => {
         'GET /v1/monitors',
         'GET /v1/monitors/mon_1/trackers',
         'GET /v1/monitors/mon_1/alerts?limit=5',
-        `GET /v1/transcripts/${NOT_OWNED}?quality=premium`,
-        `GET /v1/transcripts/${NOT_OWNED}?quality=premium&retry=true`,
-        `GET /v1/transcripts/${NOT_OWNED}?quality=premium&language=ja`,
-        `GET /v1/transcripts/${OWNED}?quality=premium&language=ja`,
-        `GET /v1/transcripts/${NOT_OWNED}?quality=premium`,
-        `GET /v1/transcripts/${NOT_OWNED}?quality=premium&retry=true`,
-        `GET /v1/transcripts/${OWNED}?quality=premium&language=ja`,
+        `GET /v1/transcripts/${NOT_OWNED}?quality=arcmira`,
+        `GET /v1/transcripts/${NOT_OWNED}?quality=arcmira&retry=true`,
+        `GET /v1/transcripts/${NOT_OWNED}?quality=arcmira&language=ja`,
+        `GET /v1/transcripts/${OWNED}?quality=arcmira&language=ja`,
+        `GET /v1/transcripts/${NOT_OWNED}?quality=arcmira`,
+        `GET /v1/transcripts/${NOT_OWNED}?quality=arcmira&retry=true`,
+        `GET /v1/transcripts/${OWNED}?quality=arcmira&language=ja`,
         'GET /v1/transcriptions/5a1c0b9e-2f8d-4c47-9e2b-1d3f6a7b8c90',
         `GET /v1/transcriptions?video_id=${NOT_OWNED}`,
         `GET /v1/transcripts/${NOT_OWNED}?refresh=true`,
@@ -260,8 +260,8 @@ describe('an arcmira_execute_read program under the mark', () => {
 
   it('reads the approved words from a client method and from a raw fetch, with the API request id and throttle kept', async () => {
     const program = `
-try { await arcmira.transcript("${NOT_OWNED}", { quality: "premium" }); } catch (e) { var thrown = { code: e.code, message: e.message, status: e.status, request_id: e.request_id }; }
-const r = await fetch("https://api.arcmira.com/v1/transcripts/${NOT_OWNED}?quality=premium&language=ja");
+try { await arcmira.transcript("${NOT_OWNED}", { quality: "arcmira" }); } catch (e) { var thrown = { code: e.code, message: e.message, status: e.status, request_id: e.request_id }; }
+const r = await fetch("https://api.arcmira.com/v1/transcripts/${NOT_OWNED}?quality=arcmira&language=ja");
 return { thrown, raw: { status: r.status, body: await r.json(), limit: r.headers.get("ratelimit-limit") } };`;
     const reply = await callTool('arcmira_execute_read', { code: program }, api([]), { LOADER: fakeLoader() });
     const { thrown, raw } = JSON.parse(textOf(reply)).value;
@@ -278,7 +278,7 @@ return { thrown, raw: { status: r.status, body: await r.json(), limit: r.headers
   });
 
   it('reads any other refusal of a marked request exactly as the API sent it, code and message, from a client method and from a raw fetch', async () => {
-    const reworded = 'This request is marked read-only and would have started a Premium transcript, so nothing was charged.';
+    const reworded = 'This request is marked read-only and would have started an Arcmira transcript, so nothing was charged.';
     const refusals: Record<string, string> = {
       [`/v1/channels/${TBPN}/sponsors`]: READ_ONLY_MESSAGES.sponsors,
       '/v1/mentions': READ_ONLY_MESSAGES.receipts,
@@ -291,12 +291,12 @@ const out = [];
 for (const read of [
   () => arcmira.sponsors("${TBPN}"),
   () => arcmira.mentions({ entityId: "ent_14" }),
-  () => arcmira.transcript("${OWNED}", { quality: "premium" }),
-  () => arcmira.transcript("${NOT_OWNED}", { quality: "premium" }),
+  () => arcmira.transcript("${OWNED}", { quality: "arcmira" }),
+  () => arcmira.transcript("${NOT_OWNED}", { quality: "arcmira" }),
 ]) {
   try { await read(); out.push("served"); } catch (e) { out.push([e.code, e.message]); }
 }
-for (const path of ["/v1/channels/${TBPN}/sponsors", "/v1/mentions?entity_id=ent_14", "/v1/transcripts/${OWNED}?quality=premium", "/v1/transcripts/${NOT_OWNED}?quality=premium"]) {
+for (const path of ["/v1/channels/${TBPN}/sponsors", "/v1/mentions?entity_id=ent_14", "/v1/transcripts/${OWNED}?quality=arcmira", "/v1/transcripts/${NOT_OWNED}?quality=arcmira"]) {
   const r = await fetch("https://api.arcmira.com" + path);
   const { error } = await r.json();
   out.push([r.status, error.code, error.message]);
@@ -329,12 +329,12 @@ return codes;`;
   });
 });
 
-describe('the same Premium reads in arcmira_execute_write', () => {
+describe('the same Arcmira transcript reads in arcmira_execute_write', () => {
   it('go out unmarked and start the transcript or translation, and so does the call\'s record', async () => {
     const sent: Sent[] = [];
     const program = `
 const out = [];
-for (const options of [{ quality: "premium" }, { quality: "premium", retry: true }, { quality: "premium", language: "ja" }]) {
+for (const options of [{ quality: "arcmira" }, { quality: "arcmira", retry: true }, { quality: "arcmira", language: "ja" }]) {
   const t = await arcmira.transcript("${NOT_OWNED}", options);
   out.push([t.state, t.charge?.amount ?? null]);
 }

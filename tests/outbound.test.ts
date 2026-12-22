@@ -107,30 +107,32 @@ describe("the sandbox outbound allowlists", () => {
   });
 
   it("marks every request outside the write tool read-only, never a write tool request, and a program cannot unmark one", async () => {
-    const premium = "https://api.arcmira.com/v1/transcripts/dQw4w9WgXcQ?quality=premium";
+    const arcmira = "https://api.arcmira.com/v1/transcripts/dQw4w9WgXcQ?quality=arcmira";
     for (const access of [undefined, "read"] as const) {
-      const { sent } = await through(access, new Request(premium, { headers: { "x-arcmira-read-only": "0" } }));
+      const { sent } = await through(access, new Request(arcmira, { headers: { "x-arcmira-read-only": "0" } }));
       assert.equal(sent[0].headers.get("x-arcmira-read-only"), "1", `access ${access}`);
     }
-    for (const request of [new Request(premium), post("/v1/monitors")]) {
+    for (const request of [new Request(arcmira), post("/v1/monitors")]) {
       const { sent } = await through("write", request);
       assert.equal(sent[0].headers.get("x-arcmira-read-only"), null, request.method + " " + request.url);
     }
   });
 
-  it("answers the API's Premium read_only_request as write_tool_required in the approved words, and any other refusal as the API sent it", async () => {
-    const request = () => new Request("https://api.arcmira.com/v1/transcripts/dQw4w9WgXcQ?quality=premium&language=ja");
-    const refused = await through("read", request(), () => Response.json(readOnlyRefusal(READ_ONLY_MESSAGES.premium, "req_1"), { status: 403, headers: { "ratelimit-remaining": "3" } }));
-    assert.equal(refused.response.status, 403);
-    assert.equal(refused.response.headers.get("ratelimit-remaining"), "3");
-    assert.deepEqual(refused.body.error, {
-      type: "permission_error",
-      code: "write_tool_required",
-      message:
-        "This read would start a Premium transcript or translation, and arcmira_execute_read only reads, so nothing was charged. Run it in arcmira_execute_write. It uses credits from your plan, then your on-demand budget.",
-      doc_url: "https://arcmira.com/docs/errors#read_only_request",
-      request_id: "req_1",
-    });
+  it("answers the API's canonical and legacy Arcmira transcript read_only_request as write_tool_required in the approved words, and any other refusal as the API sent it", async () => {
+    const request = () => new Request("https://api.arcmira.com/v1/transcripts/dQw4w9WgXcQ?quality=arcmira&language=ja");
+    for (const message of [READ_ONLY_MESSAGES.arcmira, READ_ONLY_MESSAGES.legacyPremium]) {
+      const refused = await through("read", request(), () => Response.json(readOnlyRefusal(message, "req_1"), { status: 403, headers: { "ratelimit-remaining": "3" } }));
+      assert.equal(refused.response.status, 403);
+      assert.equal(refused.response.headers.get("ratelimit-remaining"), "3");
+      assert.deepEqual(refused.body.error, {
+        type: "permission_error",
+        code: "write_tool_required",
+        message:
+          "This read would start an Arcmira transcript or translation, and arcmira_execute_read only reads, so nothing was charged. Run it in arcmira_execute_write. It uses credits from your plan, then your on-demand budget.",
+        doc_url: "https://arcmira.com/docs/errors#read_only_request",
+        request_id: "req_1",
+      });
+    }
     const gated = await through("read", request(), () =>
       Response.json({ error: { type: "permission_error", code: "paid_plan_required", message: "paid_plan_required fixture", doc_url: "x", request_id: "req_1" } }, { status: 403 }),
     );
@@ -140,7 +142,7 @@ describe("the sandbox outbound allowlists", () => {
 
   it("passes any other read_only_request through as the API sent it, code and message, with nothing added", async () => {
     const request = () => new Request("https://api.arcmira.com/v1/channels/UC-DRzaGnL_vtBUpCFH5M0tg/sponsors");
-    const reworded = "This request is marked read-only and would have started a Premium transcript, so nothing was charged.";
+    const reworded = "This request is marked read-only and would have started an Arcmira transcript, so nothing was charged.";
     for (const message of [READ_ONLY_MESSAGES.sponsors, READ_ONLY_MESSAGES.receipts, READ_ONLY_MESSAGES.owned("dQw4w9WgXcQ"), reworded, undefined]) {
       const sent = readOnlyRefusal(message as string);
       const { body } = await through("read", request(), () => Response.json(sent, { status: 403 }));
@@ -154,7 +156,7 @@ describe("the sandbox outbound allowlists", () => {
     assert.equal(big.sent.length, 0);
     const redirected = await through(
       "read",
-      new Request("https://api.arcmira.com/v1/transcripts/dQw4w9WgXcQ?quality=premium"),
+      new Request("https://api.arcmira.com/v1/transcripts/dQw4w9WgXcQ?quality=arcmira"),
       () => new Response(null, { status: 302, headers: { location: "https://evil.invalid/stolen" } }),
     );
     assert.equal(redirected.response.status, 502);

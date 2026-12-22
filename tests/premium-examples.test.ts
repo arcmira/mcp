@@ -5,9 +5,9 @@ import { runProgram } from "../src/sandbox.ts";
 import { fakeLoader, fakeOutbound } from "./fake-loader.ts";
 import responses from "./fixtures/transcription-responses.json" with { type: "json" };
 
-it("every Premium worked example reads lines only when ready, reads again after a pending read, stops on a failed purchase, and hands back refusals", async () => {
+it("every Arcmira transcript worked example reads lines only when ready, reads again after a pending read, stops on a failed purchase, and hands back refusals", async () => {
   const examples = EXAMPLES.filter((example) =>
-    example.code.includes('quality: "premium"'),
+    example.code.includes('quality: "arcmira"'),
   );
   assert.ok(examples.length > 0);
   const variants = [

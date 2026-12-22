@@ -52,15 +52,48 @@ describe('the sandbox program', () => {
     assert.deepEqual(JSON.parse(renderExecution(run)).value, { v: 'flat' });
   });
 
-  it('reports an id_required throw as ERROR with the code, before any call', async () => {
+  it('reports an id_required throw as ERROR with the code and structured preflight fields, before any call', async () => {
     const { host: h, outbound } = host({});
     const run = await runProgram(h, `return await arcmira.sponsors("TBPN");`);
     assert.equal(run.ok, false);
     if (run.ok) return;
     assert.equal(run.error.code, 'id_required');
+    assert.equal(run.error.param, 'channelId');
+    assert.equal(run.error.received, 'TBPN');
+    assert.equal(run.error.retryable, false);
+    assert.equal(typeof run.error.allowed, 'string');
+    assert.equal(typeof run.error.example, 'string');
     assert.match(run.error.message, /arcmira\.resolve/);
     assert.equal(outbound.urls.length, 0);
-    assert.equal(JSON.parse(renderExecution(run)).error.code, 'id_required');
+    const rendered = JSON.parse(renderExecution(run));
+    assert.equal(rendered.error.code, 'id_required');
+    assert.equal(rendered.error.param, 'channelId');
+    assert.equal(rendered.error.received, 'TBPN');
+    assert.equal(rendered.error.retryable, false);
+    assert.equal(rendered.error.details.code, 'id_required');
+  });
+
+  it('preserves structured preflight fields for search and transcript range errors with zero upstream calls', async () => {
+    const { host: h, outbound } = host({});
+    const badLimit = await runProgram(h, 'return await arcmira.search({ query: "AI agents", limit: 50 });');
+    assert.equal(badLimit.ok, false);
+    if (!badLimit.ok) {
+      assert.equal(badLimit.calls, 0);
+      assert.equal(badLimit.error.code, 'invalid_request');
+      assert.equal(badLimit.error.param, 'limit');
+      assert.equal(badLimit.error.received, 50);
+      assert.equal(badLimit.error.allowed, '1..20');
+      assert.equal(badLimit.error.retryable, false);
+    }
+    const badRange = await runProgram(h, 'return await arcmira.transcript("dQw4w9WgXcQ", { start: 120, end: 60 });');
+    assert.equal(badRange.ok, false);
+    if (!badRange.ok) {
+      assert.equal(badRange.calls, 0);
+      assert.equal(badRange.error.code, 'invalid_request');
+      assert.equal(badRange.error.param, 'end');
+      assert.equal(badRange.error.retryable, false);
+    }
+    assert.equal(outbound.urls.length, 0);
   });
 
   it('forwards a gate with its unlock', async () => {
@@ -93,7 +126,23 @@ describe('the sandbox program', () => {
     assert.equal(run.ok, false);
     if (run.ok) return;
     assert.equal(run.error.code, 'syntax_error');
-    assert.match(run.error.message, /body of an async function/);
+    assert.match(run.error.message, /Write statements directly without wrapping in async function/);
+  });
+
+  it('unwraps complete async function and async arrow submissions, but leaves helper declarations followed by statements intact', async () => {
+    const { host: h } = host({});
+    for (const wrapped of [
+      'async function (arcmira, ArcmiraError, console) { return 7; };',
+      'async function run(arcmira, ArcmiraError, console) { const text = "}"; return text.length; }',
+      'async (arcmira, ArcmiraError, console) => { return 9; };',
+    ]) {
+      const run = await runProgram(h, wrapped);
+      assert.equal(run.ok, true);
+      if (run.ok) assert.ok([7, 9, 1].includes(run.value as number));
+    }
+    const helper = await runProgram(h, 'async function helper() { return 3; } return 11;');
+    assert.equal(helper.ok, true);
+    if (helper.ok) assert.equal(helper.value, 11);
   });
 
   it('a thrown Error is program_error with its message; undefined return renders as no output', async () => {
@@ -114,7 +163,7 @@ describe('the sandbox program', () => {
   });
 });
 
-it('a timeout reports unknown calls after an in-flight read and clears its timer, and only a write program may have started a Premium transcription or monitor change', async (t) => {
+it('a timeout reports unknown calls after an in-flight read and clears its timer, and only a write program may have started an Arcmira transcription or monitor change', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const messages: Record<string, string> = {};
   for (const access of ['read', 'write'] as const) {
@@ -140,8 +189,10 @@ it('a timeout reports unknown calls after an in-flight read and clears its timer
     messages[access] = JSON.parse(renderExecution(outcome)).error.message;
     assert.match(messages[access]!, /may still finish/);
   }
-  assert.doesNotMatch(messages.read!, /Premium|monitor/);
-  assert.match(messages.write!, /a Premium transcription or monitor change it started may have gone through/);
+  assert.doesNotMatch(messages.read!, /Arcmira transcription|monitor/);
+  assert.match(messages.write!, /an Arcmira transcription or monitor change it started may have gone through/);
+  assert.match(messages.read!, /cap sequential transcript fetches to 3 videos per program/);
+  assert.match(messages.write!, /arcmira\.search and transcript max_chars pagination/);
 });
 
 it('module-level injected code cannot capture unmetered fetch', async () => {

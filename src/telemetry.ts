@@ -112,10 +112,11 @@ export function agentToken(userAgent: string | null): string | null {
 export function toolCallRecorder(env: Env, ctx: ExecutionContext, request: Request, key: string): Recorder {
   const base = (env.ARCMIRA_API_BASE ?? DEFAULT_API_BASE).replace(/\/$/, '');
   const session = request.headers.get('mcp-session-id');
+  const explicitClient = agentToken(request.headers.get('x-arcmira-client'));
   const agent = agentToken(request.headers.get('user-agent'));
   return (record, { readOnly }) => {
     const send = async () => {
-      const client = record.client ?? agent;
+      const client = explicitClient ?? record.client ?? agent;
       const trace_id = await traceId(session, key, client);
       const response = await fetch(`${base}${TOOL_CALLS_PATH}`, {
         method: 'POST',

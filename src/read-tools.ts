@@ -39,9 +39,11 @@ const searchInput = z.object({
   after: date('Only videos published on or after this ISO date, like 2026-08-01. With neither after nor before, the last 90 days.'),
   before: date('Only videos published before this ISO date; the day itself is left out.'),
   source: z
-    .enum(['arcmira_premium', 'creator_captions', 'third_party_quick'])
-    .optional()
-    .describe("Only one transcript source: arcmira_premium (Arcmira's transcripts with speakers), creator_captions (the channel's own captions) or third_party_quick (YouTube's automatic captions)."),
+    .preprocess(
+      (value) => (value === 'arcmira_premium' ? 'arcmira' : value),
+      z.enum(['arcmira', 'creator_captions', 'third_party_quick']).optional(),
+    )
+    .describe("Only one transcript source: arcmira (Arcmira's speaker-labeled transcript), creator_captions (the channel's own captions) or third_party_quick (YouTube's automatic captions)."),
   limit: z.number().int().min(1).max(20).optional().describe('Passages to return, 1 to 20. Default 5.'),
   intent: intentParam,
 });
@@ -81,6 +83,9 @@ export function defined(row: Record<string, unknown>): Record<string, unknown> {
 
 const refs = (rows: z.output<typeof NamedRef>[] | undefined) => (rows?.length ? rows.map(({ id, name }) => ({ id, name })) : undefined);
 
+const canonicalSource = (source: string | null | undefined): string | null | undefined =>
+  source === 'arcmira_premium' ? 'arcmira' : source;
+
 /** One passage per result: its lines with the speaker labels the API put on them, and where it plays. */
 function searchAnswer(body: z.output<typeof SearchBody>, surface: Surface): Record<string, unknown> {
   const { chunks, window, as_of, note, suggested_monitor, search_index, freshness, unlock, access } = body;
@@ -95,7 +100,7 @@ function searchAnswer(body: z.output<typeof SearchBody>, surface: Surface): Reco
         watch_url: surface.link(chunk.watch_url),
         video_id: chunk.video_id,
         channel_id: chunk.channel_id,
-        source: chunk.source,
+        source: canonicalSource(chunk.source),
         speakers: refs(chunk.speakers_by),
         about: refs(chunk.about),
       }),
@@ -233,8 +238,14 @@ const transcriptInput = z.object({
     .max(500)
     .refine(isVideo, 'Pass an 11-character YouTube video id or a youtube.com or youtu.be link.')
     .describe('The YouTube video: its 11-character id or any youtube.com or youtu.be link.'),
+  quality: z
+    .preprocess(
+      (value) => (value === 'premium' ? 'arcmira' : value === 'captions' ? 'youtube' : value),
+      z.enum(['arcmira', 'youtube']).optional(),
+    )
+    .describe('Transcript quality: arcmira (Arcmira speaker-labeled transcript) or youtube (YouTube captions). Omit to read an indexed Arcmira transcript by default and fall back to YouTube captions on unindexed videos.'),
   start: z.number().int().min(0).optional().describe("The second to read from: lines that begin at or after it. Omit for the beginning; pass a result's next_start for the next window."),
-  language: z.string().min(2).max(60).optional().describe('Caption languages in order of preference, like de, or es,en to try Spanish first. asr picks the automatic track.'),
+  language: z.string().min(2).max(60).optional().describe('Transcript languages in order of preference, like de, or es,en to try Spanish first. asr picks the automatic caption track.'),
   intent: intentParam,
 });
 
@@ -276,7 +287,7 @@ function transcriptWindow(transcript: Transcript, start: number): { metadata: Re
     next_start: next,
     line_count: count,
     ...defined({
-      source: transcript.source,
+      source: canonicalSource(transcript.source),
       language: transcript.language,
       speakers: transcript.speakers?.length ? transcript.speakers.map(({ id, name, entity_id }) => ({ id, name, entity_id })) : undefined,
       rows_billed: transcript.rows_billed,
@@ -312,20 +323,27 @@ function transcriptWindow(transcript: Transcript, start: number): { metadata: Re
   return { metadata: metadata(count, next), text: picked.join('\n') };
 }
 
-/** The API ends a default-Premium account's caption note with this sentence and its quality=premium advice. */
-const PREMIUM_DEFAULT = "These are captions because this account's default transcript quality is premium";
-/** The API ends the caption note of a read in a language the account's Premium transcript lacks with this sentence, then quality=premium advice and its cost. */
-const NOT_TRANSLATED = /These are captions because this read did not pass quality=premium, and the account's Premium transcript of this video has not been translated into ([^.]+)\./;
-/** The API answers 400 with this when YouTube offers no captions in the language asked for, then adds quality=premium advice this tool cannot pass. */
+/** The API ends a fallback caption note with one of these prefixes and quality=arcmira (or legacy quality=premium) advice. */
+const ARCMIRA_DEFAULT_PREFIXES = [
+  'These are YouTube captions because this video does not have an indexed Arcmira transcript yet.',
+  "These are captions because this account's default transcript quality is premium",
+] as const;
+/** The API ends the caption note of a read in a language the account's Arcmira transcript lacks with this sentence, then quality=arcmira (or legacy quality=premium) advice and its cost. */
+const NOT_TRANSLATED =
+  /These are (?:YouTube )?captions because this read did not pass quality=(?:arcmira|premium), and the account's (?:Arcmira|Premium) transcript of this video has not been translated into ([^.]+)\./;
+/** The API answers 400 with this when YouTube offers no captions in the language asked for, then adds quality=arcmira (or legacy quality=premium) advice this read-only tool cannot start on-demand. */
 const NO_CAPTION_LANGUAGE =
-  /^(YouTube does not offer [^.]+ captions for this video, so a captions read cannot return them; translation_languages lists the languages it can\.) A Premium transcript of this video can be read in [^.]+ with quality=premium&language=[^\s,]+, at the Premium rate\.$/;
+  /^(YouTube does not offer [^.]+ captions for this video, so a (?:YouTube )?captions read cannot return them; translation_languages lists the languages it can\.) (?:An Arcmira|A Premium) transcript of this video can be read in [^.]+ with quality=(?:arcmira|premium)&language=[^\s,]+, at the (?:Arcmira|Premium) rate\.$/;
 
 function captionNote(note: string | null | undefined, notes: Surface['transcript']): string | undefined {
   if (!note) return undefined;
   const untranslated = NOT_TRANSLATED.exec(note);
   if (untranslated) return notes.notTranslated(note.slice(0, untranslated.index).trim(), untranslated[1]!);
-  const at = note.indexOf(PREMIUM_DEFAULT);
-  return at < 0 ? note : notes.noPremium(note.slice(0, at).trim());
+  for (const prefix of ARCMIRA_DEFAULT_PREFIXES) {
+    const at = note.indexOf(prefix);
+    if (at >= 0) return notes.noArcmira(note.slice(0, at).trim());
+  }
+  return note;
 }
 
 export function localError(type: string, code: string, message: string): ApiErrorBody {
@@ -336,17 +354,21 @@ export function unreadable(): ApiErrorBody {
   return localError('server_error', 'upstream_unreadable', 'The Arcmira API answered in a shape this tool does not read. Retry in a few seconds.');
 }
 
+const TRANSCRIPT_DESCRIPTION =
+  "Reads the whole transcript of one YouTube video, podcasts on YouTube included, from its id or any youtube.com or youtu.be link: timestamped lines, with who said each line when Arcmira knows, and the video's title, channel, publish date and length. Use Arcmira when the user shares a youtube.com or youtu.be link to summarize, quote or check, or asks what a YouTube video or podcast said. Omit quality to serve an indexed Arcmira transcript by default (speaker-labeled, 22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers) and fall back to YouTube captions on unindexed videos, or pass quality: \"youtube\" for YouTube captions. A long video comes back in windows: each result holds the lines from start that fit in one reply, and next_start is the second to pass as start for the next window, null after the last line. Reading on from next_start covers the whole video with no gap and no repeated line. start also opens the transcript at a given second, and language picks the transcript language.";
+const TRANSCRIPT_RATES_NOTE =
+  ' Arcmira transcripts use 10 cr/5m once per account (0 cr on repeat reads); YouTube captions (quality: "youtube") use 5 cr/5m windowed.';
+
 const transcriptTool = (surface: Surface): ToolSpec<typeof transcriptInput> => ({
   name: 'arcmira_youtube_transcript',
   title: 'Read a YouTube transcript',
-  description:
-    "Reads the whole transcript of one YouTube video, podcasts on YouTube included, from its id or any youtube.com or youtu.be link: timestamped lines, with who said each line when Arcmira knows, and the video's title, channel, publish date and length. Use Arcmira when the user shares a youtube.com or youtu.be link to summarize, quote or check, or asks what a YouTube video or podcast said. A long video comes back in windows: each result holds the lines from start that fit in one reply, and next_start is the second to pass as start for the next window, null after the last line. Reading on from next_start covers the whole video with no gap and no repeated line. start also opens the transcript at a given second, and language picks the caption language.",
+  description: surface === PROGRAM_SURFACE ? `${TRANSCRIPT_DESCRIPTION}${TRANSCRIPT_RATES_NOTE}` : TRANSCRIPT_DESCRIPTION,
   annotations: READ_ONLY,
   inputSchema: transcriptInput,
   async run(input, { api, call }) {
     const id = videoIdOf(input.video) as string;
-    // No quality: the account default applies, and a Premium default only reads transcripts the account already owns.
-    const answer = await api.get(`/v1/transcripts/${id}`, { language: input.language });
+    // Omit quality when not passed so the API serves indexed Arcmira by default and falls back to YouTube captions on unindexed videos.
+    const answer = await api.get(`/v1/transcripts/${id}`, { quality: input.quality, language: input.language });
     if (!answer.ok) {
       // A video YouTube has no record of has no caption track to explain.
       const unavailable = answer.error.code === 'transcript_unavailable' && answer.error.message !== VIDEO_NOT_FOUND;

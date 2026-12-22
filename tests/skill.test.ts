@@ -184,17 +184,17 @@ test('no agent surface offers to write a rule or points at instructions to fetch
   assert.match(readFileSync(SKILL, 'utf8'), /If the user asks to make Arcmira their default for spoken questions, \[references\/rule\.md\]\(references\/rule\.md\) holds the rule to add to their CLAUDE\.md or AGENTS\.md\./);
 });
 
-test('the Premium block appears once, in the transcript notes, and stays out of the instructions and every skill', async () => {
+test('the Arcmira transcripts block appears once, in the transcript notes, and stays out of the instructions and every skill', async () => {
   const { METHODS } = await import('../src/reference.ts');
   const { TASK_SKILLS } = await import('../src/skills.ts');
   const { describeTool, SERVER_INSTRUCTIONS } = await import('../src/tools.ts');
-  const premium = (text: string) => count(text, 'PREMIUM. ');
+  const arcmiraBlock = (text: string) => count(text, 'ARCMIRA TRANSCRIPTS. ');
   const transcript = METHODS.find((m) => m.name === 'transcript')!;
-  assert.equal(premium(transcript.notes.join(' ')), 1);
-  assert.equal(premium((await describeTool.run({} as never, null as never)).content[0].text as string), 1);
-  assert.equal(premium(SERVER_INSTRUCTIONS), 0);
-  assert.equal(premium(skillSurface('arcmira')), 0);
-  for (const skill of TASK_SKILLS) assert.equal(premium(skillSurface(skill.name)), 0, skill.name);
+  assert.equal(arcmiraBlock(transcript.notes.join(' ')), 1);
+  assert.equal(arcmiraBlock((await describeTool.run({} as never, null as never)).content[0].text as string), 1);
+  assert.equal(arcmiraBlock(SERVER_INSTRUCTIONS), 0);
+  assert.equal(arcmiraBlock(skillSurface('arcmira')), 0);
+  for (const skill of TASK_SKILLS) assert.equal(arcmiraBlock(skillSurface(skill.name)), 0, skill.name);
 });
 
 test('README states the whole-reference size the describe input reports', async () => {
@@ -244,12 +244,46 @@ test('the server instructions say what Arcmira is, then when to use it, and hono
   assert.doesNotMatch(SERVER_INSTRUCTIONS, /before (you )?brows/i);
 });
 
-test('the tool text describes and says when to invoke, and leaves "even if you think you know" to the server instructions', async () => {
-  const { TOOLS, executeReadTool } = await import('../src/tools.ts');
+test('the tool text describes and says when to invoke, includes the inline execute cheat sheet, and leaves "even if you think you know" to the server instructions', async () => {
+  const { TOOLS, executeReadTool, executeWriteTool } = await import('../src/tools.ts');
   for (const tool of TOOLS) assert.doesNotMatch(tool.description, /even if you think you know/i, tool.name);
   const [first, second] = executeReadTool.description.split(/(?<=\.) /);
   assert.match(first, /YouTube video and podcast transcripts/);
   assert.equal(second, 'Use Arcmira when the user shares a youtube.com or youtu.be link, or asks what a YouTube video or podcast said.');
+  for (const token of ['search(', 'resolve(', 'episodes(', 'transcript(', 'mentions(', 'recommendations(', 'momentum(', 'sponsors(', 'price(', 'monitors.list()', '->chunks', '->episodes,next_cursor', 'max_chars 1000..100000', 'UC...', 'ent_...', '<=3 videos']) {
+    assert.ok(executeReadTool.description.includes(token), `arcmira_execute_read cheat sheet missing ${token}`);
+  }
+  assert.ok(executeReadTool.description.split(/\s+/).length < 220);
+  assert.ok(executeWriteTool.description.split(/\s+/).length < 220);
+  assert.ok(executeWriteTool.description.includes('uses credits from your plan'));
+});
+
+test('pricing and taxonomy copy across describe, tools, README, and skills matches the 5-minute credit rates and uses Arcmira vs YouTube wording with zero Premium copy', async () => {
+  const { describeTool, SERVER_INSTRUCTIONS, TOOLS } = await import('../src/tools.ts');
+  const describeText = (await describeTool.run({} as never, null as never)).content[0].text as string;
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  const pluginReadme = readFileSync(join(ROOT, 'plugins/arcmira/README.md'), 'utf8');
+  const llms = readFileSync(join(ROOT, 'llms.txt'), 'utf8');
+  const surfaces: Array<[string, string]> = [
+    ['describe', describeText],
+    ['instructions', SERVER_INSTRUCTIONS],
+    ...TOOLS.map((tool): [string, string] => [tool.name, `${tool.title} ${tool.description}`]),
+    ['README.md', readme],
+    ['plugins/arcmira/README.md', pluginReadme],
+    ['llms.txt', llms],
+    ...skillNames().map((skill): [string, string] => [`${skill} skill`, skillSurface(skill)]),
+  ];
+  for (const [where, text] of surfaces) {
+    assert.doesNotMatch(text, /4 credits per started 15 minutes|60 credits per started 15 minutes|4cr\/15min|60cr\/15min|\$1\.00\s*\/\s*1,000/i, `${where} holds stale pricing`);
+    assert.doesNotMatch(text, /quality: "(?:premium|arcmira)",\s*paid plans/i, `${where} restricts Arcmira transcripts to paid plans`);
+    assert.doesNotMatch(text, /\bpremium\b|arcmira_premium/i, `${where} still contains legacy Premium wording`);
+  }
+  assert.match(describeText, /5 credits per started 5 minutes/);
+  assert.match(describeText, /10 credits per started 5 minutes/);
+  assert.match(describeText, /\$1\.30 per 1,000/);
+  assert.match(readme, /5cr\/5min/);
+  assert.match(readme, /10cr\/5min/);
+  assert.match(readme, /\$1\.30/);
 });
 
 test('describe states the 90-day default, and every worked example that builds a window uses it', async () => {

@@ -110,8 +110,8 @@ describe('the six tools through the handler', () => {
     for (const [name, replacement] of [
       ['resolve_entities', 'arcmira_describe'],
       ['describe', 'arcmira_describe'],
-      ['execute', 'arcmira_execute_read (arcmira_execute_write for monitor changes and Premium transcripts)'],
-      ['prepare_transcript', 'arcmira.transcript(video, { quality: \\"premium\\" }) inside arcmira_execute_write'],
+      ['execute', 'arcmira_execute_read (arcmira_execute_write for monitor changes and on-demand Arcmira transcripts)'],
+      ['prepare_transcript', 'arcmira.transcript(video, { quality: \\"arcmira\\" }) inside arcmira_execute_write'],
     ]) {
       const reply = await callTool(name, {}, () => Response.json({}));
       assert.equal(reply.result.isError, true, name);
@@ -121,7 +121,7 @@ describe('the six tools through the handler', () => {
   });
 });
 
-describe('bounded outcomes and Premium reads over MCP', () => {
+describe('bounded outcomes and Arcmira transcript reads over MCP', () => {
   it('preserves pending and quota recovery after 20001 log characters', async () => {
     for (const status of [200, 402, 503]) {
       const pending = responses.get_transcript_pending.body;
@@ -192,12 +192,12 @@ describe('bounded outcomes and Premium reads over MCP', () => {
     assert.equal(result.truncated, true);
     assert.equal(result.calls, 1);
   });
-  it('a Premium read of a video not transcribed yet is GETs only: no POST, no purchase ceilings, and the lines when ready', async () => {
+  it('an Arcmira transcript read of an unindexed video is GETs only: no POST, no purchase ceilings, and the lines when ready', async () => {
     const seen: string[] = [];
     let reads = 0;
     const reply = await callTool(
       'arcmira_execute_write',
-      { code: 'const t = await arcmira.transcript("dQw4w9WgXcQ", { quality: "premium" }); return { state: t.state, lines: t.lines.length, speaker: t.speakers[0].entity_id };' },
+      { code: 'const t = await arcmira.transcript("dQw4w9WgXcQ", { quality: "arcmira" }); return { state: t.state, lines: t.lines.length, speaker: t.speakers[0].entity_id };' },
       withoutRecords((url, init) => {
         seen.push(`${init?.method ?? 'GET'} ${url.pathname}?quality=${url.searchParams.get('quality')}`);
         const answer = reads++ === 0 ? responses.get_transcript_pending : responses.get_transcript_premium_ready;
@@ -207,7 +207,7 @@ describe('bounded outcomes and Premium reads over MCP', () => {
     );
     assert.equal(reply.result.isError, undefined, textOf(reply));
     assert.deepEqual(JSON.parse(textOf(reply)).value, { state: 'ready', lines: responses.get_transcript_premium_ready.body.lines.length, speaker: 'ent_99' });
-    assert.deepEqual(seen, ['GET /v1/transcripts/dQw4w9WgXcQ?quality=premium', 'GET /v1/transcripts/dQw4w9WgXcQ?quality=premium']);
+    assert.deepEqual(seen, ['GET /v1/transcripts/dQw4w9WgXcQ?quality=arcmira', 'GET /v1/transcripts/dQw4w9WgXcQ?quality=arcmira']);
     assert.equal(openapi.paths['/v1/transcripts/{video_id}'].get.responses['202'] !== undefined, true);
   });
 
@@ -215,7 +215,7 @@ describe('bounded outcomes and Premium reads over MCP', () => {
     const refusal = responses.get_transcript_spend_limit_exceeded;
     const reply = await callTool(
       'arcmira_execute_write',
-      { code: 'return await arcmira.transcript("dQw4w9WgXcQ", { quality: "premium" });' },
+      { code: 'return await arcmira.transcript("dQw4w9WgXcQ", { quality: "arcmira" });' },
       () => Response.json(refusal.body, { status: refusal.status }),
       { LOADER: fakeLoader() },
     );
@@ -295,7 +295,7 @@ it('a pending read stays data under a heavy payload', async () => {
   const reply = await callTool(
     'arcmira_execute_read',
     {
-      code: 'return await arcmira.transcript("dQw4w9WgXcQ",{quality:"captions"});',
+      code: 'return await arcmira.transcript("dQw4w9WgXcQ",{quality:"youtube"});',
     },
     () => Response.json({ data: 'x'.repeat(20001), ...pending }, { status: 202 }),
     { LOADER: fakeLoader() },
@@ -305,11 +305,11 @@ it('a pending read stays data under a heavy payload', async () => {
   assert.deepEqual(rendered.value.job, pending.job);
 });
 
-it('a Premium refusal keeps its quote from error.details for the program', async () => {
+it('an Arcmira transcript refusal keeps its quote from error.details for the program', async () => {
   const refusal = responses.get_transcript_paid_plan_required;
   const reply = await callTool(
     'arcmira_execute_read',
-    { code: 'try { return await arcmira.transcript("dQw4w9WgXcQ", { quality: "premium" }); } catch (e) { return { code: e.code, quote: e.quote }; }' },
+    { code: 'try { return await arcmira.transcript("dQw4w9WgXcQ", { quality: "arcmira" }); } catch (e) { return { code: e.code, quote: e.quote }; }' },
     () => Response.json(refusal.body, { status: refusal.status }),
     { LOADER: fakeLoader() },
   );

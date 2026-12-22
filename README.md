@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://mcp.arcmira.com/mcp"><img src="https://img.shields.io/badge/MCP-mcp.arcmira.com-111111?style=flat" alt="Remote MCP server endpoint" /></a>
-  <a href="https://arcmira.com/pricing"><img src="https://img.shields.io/badge/Free-300_credits%2Fmo-1f883d?style=flat" alt="Free tier 300 credits per month" /></a>
+  <a href="https://arcmira.com/pricing"><img src="https://img.shields.io/badge/Free-600_credits%2Fmo-1f883d?style=flat" alt="Free tier 600 credits per month" /></a>
   <a href="https://arcmira.com/docs/transcript-name-comparison"><img src="https://img.shields.io/badge/Name_accuracy-22%3A1_vs_auto--captions-0969da?style=flat" alt="22:1 proper-noun accuracy in 200-video review" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Streamable_HTTP-Apache--2.0-555555?style=flat" alt="Streamable HTTP, Apache-2.0 license" /></a>
 </p>
@@ -77,7 +77,7 @@ Exact quote search returns the speaker, channel, date, transcript source, and a 
 Jensen Huang: You want to imagine in your head, how hard can it be?
 Jensen Huang: You know, I got a whole bunch of AI agents helping me anyways.
 
-Channel:    Y Combinator · Published: 2026-07-26 · Transcript: Arcmira Premium
+Channel:    Y Combinator · Published: 2026-07-26 · Transcript: Arcmira
 Watch:      https://arcmira.com/watch?v=I4B37S1dyQQ&t=2838
 ```
 
@@ -90,7 +90,7 @@ Speaker-filtered search matches someone across every show where they appeared:
 ```text
 Jensen Huang: We should benefit America first. America has every right... Every single generation of our product goes to American companies first.
 
-Channel:    The Ezra Klein Show · Published: 2026-09-23 · Transcript: Arcmira Premium
+Channel:    The Ezra Klein Show · Published: 2026-09-23 · Transcript: Arcmira
 Watch:      https://arcmira.com/watch?v=HjurAWAr_nY&t=5899
 ```
 
@@ -128,10 +128,10 @@ use arcmira: send feedback that I need the full catalogue of 200 specific fintec
 
 YouTube auto-captions misspell more than 1 in 5 spoken company, person, and technical names and include zero speaker names.
 
-- **200-video name comparison:** Across 200 full business and technology videos from 43 priority channels (~1.89M words, 399 tracked names), canonical-spelling alignment records **2,486 wins for Arcmira Premium vs 111 for YouTube auto-captions (22.4:1, 95.7%)** ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
+- **200-video name comparison:** Across 200 full business and technology videos from 43 priority channels (~1.89M words, 399 tracked names), canonical-spelling alignment records **2,486 wins for Arcmira vs 111 for YouTube auto-captions (22.4:1, 95.7%)** ([methodology](https://arcmira.com/docs/transcript-name-comparison)).
 - **40-clip direct-audio check:** Ear-verified directly against the spoken audio across 40 pre-registered clips from 24 channels (26.7 min, 5,286 words, 161 entities), measuring name recall, word accuracy, and speaker attribution:
 
-| Metric (40 audio-verified clips) | YouTube auto-captions (`asr-en`) | Arcmira Premium | Delta |
+| Metric (40 audio-verified clips) | YouTube auto-captions (`asr-en`) | Arcmira | Delta |
 | --- | --- | --- | --- |
 | Proper-noun & acronym recall (161 entities) | 78.3% (126/161) | **96.3% (155/161)** | **29-0** head-to-head (-83% misses) |
 | Wrong-word substitution rate (5,286 words) | 2.27% (120 words) | **1.08% (57 words)** | **-53%** wrong words |
@@ -140,14 +140,14 @@ YouTube auto-captions misspell more than 1 in 5 spoken company, person, and tech
 
 Real diffs from the clips (click any timestamp to verify by ear):
 
-| Clip | YouTube auto-captions (`asr-en`) | Arcmira Premium |
+| Clip | YouTube auto-captions (`asr-en`) | Arcmira |
 | --- | --- | --- |
 | [Lenny's Podcast (5:00)](https://arcmira.com/watch?v=PoJ1vTdHpks&t=300) | `work OS s., Verscell, Replet ... skim, arbback ... B2B SAS` *(no speakers)* | `Lenny Rachitsky:` **`WorkOS`, `Vercel`, `Replit` ... `SCIM`, `RBAC` ... `B2B SaaS`** |
 | [a16z (5:00)](https://arcmira.com/watch?v=dhyhR4Bzc0I&t=300) | `Amadeas ... Glengary, Glenn Ross ... Gold mine ... Tom Seville started Sevil Systems` | `Alex Rampell:` **`Amadeus` ... `Glengarry Glen Ross` ... `Goldmine` ... `Tom Siebel started Siebel Systems`** |
 | [All-In Podcast (5:00)](https://arcmira.com/watch?v=2OzpWVlt5Ok&t=300) | `jamaath ... potato chips fresh and also on bis ... those B are too like Brey` *(0 breaks across 3 speakers)* | `Jason Calacanis:` **`Chamath` ... `creme fraiche`** -> `David Sacks:` **`those blinis are too like bready`** |
 | [TBPN (23:09)](https://arcmira.com/watch?v=RkW0IIxfWNg&t=1389) | `start harvesting exactly` *(dropped **`Dyson sphere`** entirely)* · [12:25](https://arcmira.com/watch?v=TJnGWCITRIk&t=745): `Daria` (2x), `Cal-she` | `Jordi Hays:` **`Dyson sphere`** · `John Coogan:` **`Dario`**, **`Kalshi`** |
 
-**Limits:** Vendor-run on English tech, business, and podcast channels (not non-English speech or a third-party gold set). Premium smooths verbal stutters into clean-read prose and can still miss rare names, homophones (`Groq`/`Grok`, `Engram`/`Ingram`), played clips, or heavy crosstalk, so click any timestamp to verify high-stakes quotes.
+**Limits:** Vendor-run on English tech, business, and podcast channels (not non-English speech or a third-party gold set). Arcmira transcripts smooth verbal stutters into clean-read prose and can still miss rare names, homophones (`Groq`/`Grok`, `Engram`/`Ingram`), played clips, or heavy crosstalk, so click any timestamp to verify high-stakes quotes.
 
 ## Choose good quests
 
@@ -238,13 +238,13 @@ use arcmira: create a realtime monitor called "American Dynamism" following Pala
 
 ### Transcribe any public YouTube video
 
-Works on any public YouTube URL, whether or not the channel is in the search index, including on the Free plan (`300 credits/mo`). Check exact pricing with `arcmira.price(video)` before spending credits: captions cost `4cr/15min` and speaker-labeled Arcmira Premium costs `60cr/15min`.
+Works on any public YouTube URL, whether or not the channel is in the search index, including on the Free plan (`600 credits/mo`). Indexed videos serve speaker-labeled Arcmira transcripts by default (`10cr/5min`, `120cr/hr` once per account, `0cr` on repeat reads; first `1,000` diarized hours each UTC month on Ultra are half price at `5cr/5min`), while YouTube captions (`quality: "youtube"`) use `5cr/5min` (`60cr/hr`) windowed. Check exact pricing with `arcmira.price(video)` beforehand.
 
 ```text
-use arcmira: quote and fetch an Arcmira Premium speaker-labeled transcript for https://www.youtube.com/watch?v=dQw4w9WgXcQ
+use arcmira: quote and fetch an Arcmira speaker-labeled transcript for https://www.youtube.com/watch?v=dQw4w9WgXcQ
 ```
 
-If a Premium transcription is still running, the tool returns `state: "pending"` with `eta_seconds`. Repeating the same read later returns the lines and never charges twice.
+If an on-demand Arcmira transcription is still running, the tool returns `state: "pending"` with `eta_seconds`. Repeating the same read later returns the lines and never charges twice.
 
 ### Clip the proof locally
 
@@ -262,9 +262,9 @@ Create a free account for early access to **Advanced Monitors**: conditional tri
 
 ## Plans
 
-- **Free (`$0`)** `300 credits/mo` with no card, captions (`4cr/15min`) or Premium (`60cr/15min`) on any public YouTube link, search past the newest 30 days, momentum (`10cr/entity`), YouTube monitoring on up to 2 names by email or Slack, and early access for Advanced Monitors.
-- **Pro (`$20/mo`) or Pro+ (`$60/mo`)** Adds the newest 30 days of indexed shows, `20,000` or `60,000` credits/mo, mention filters, and signed webhooks. Pro+ adds recurring sponsor rows and organic vs paid splits ([pricing](https://arcmira.com/pricing)).
-- **Ultra (`$200/mo`)** `400,000` credits/mo, custom channel catalogs, and higher indexing limits. Skip the sales call. Have your agent talk to ours.
+- **Free (`$0`)** `600 credits/mo` with no card, speaker-labeled Arcmira transcripts (`10cr/5min`, `120cr/hr` once per account) or YouTube captions (`5cr/5min`, `60cr/hr`) on any public YouTube link, search past the newest 30 days, momentum (`10cr/entity`), YouTube monitoring on up to 2 names by email or Slack, and early access for Advanced Monitors.
+- **Pro (`$20/mo`, `$1` for 7 days) or Pro+ (`$60/mo`)** Adds the newest 30 days of indexed shows, `20,000` or `60,000` credits/mo (on-demand credits `$1.30/1,000`), mention filters, and signed webhooks. Pro+ adds recurring sponsor rows and organic vs paid splits ([pricing](https://arcmira.com/pricing)).
+- **Ultra (`$200/mo`)** `200,000` credits/mo, first `1,000` diarized hours each UTC month half price (`5cr/5min`, `60cr/hr`), on-demand credits `$1.30/1,000`, custom channel catalogs, and higher indexing limits. Skip the sales call. Have your agent talk to ours.
 
 Not ready for a paid plan? [What more would you like to see?](https://arcmira.com/docs/feedback#not-ready-for-a-paid-plan)
 
@@ -381,33 +381,33 @@ The 401 body carries that signup call under `error.data.unlock.action`, so an ag
 
 | Tool | Input | Returns |
 |---|---|---|
-| `arcmira_describe` | `topic?` | The arcmira client reference: the id rule, which method answers which question, every method with arguments and return fields, worked example programs, the quirks that cost answers, the usage and monitor rules, error codes, and doc links. About 27,000 characters; `topic` narrows it to one method and its examples. Never bills. |
-| `arcmira_execute_read` | `code` | What the program printed plus its return value. The code is the body of an async function with `arcmira` and `ArcmiraError` in scope. It only reads, the user's monitors included. A Premium transcript or translation the account does not own yet throws `write_tool_required`. Limits: 30 seconds, 40 API calls, and 12,000 characters of output in total, 3,000 per string, and 100 items per array. |
-| `arcmira_execute_write` | `code` | The same as `arcmira_execute_read`, with the account writes added: `arcmira.monitors.create`, `arcmira.monitors.update` (including `paused`), `arcmira.monitors.addEntities`, `arcmira.monitors.addName` and `arcmira.monitors.attachTrackers`. It also starts Premium transcripts and translations. Nothing is deleted. |
+| `arcmira_describe` | `topic?` | The arcmira client reference: the id rule, which method answers which question, every method with arguments and return fields, worked example programs, the quirks that cost answers, the usage and monitor rules, error codes, and doc links. About 31,000 characters; `topic` narrows it to one method and its examples. Never bills. |
+| `arcmira_execute_read` | `code` | What the program printed plus its return value. The code is the body of an async function with `arcmira` and `ArcmiraError` in scope. It only reads, the user's monitors and already-indexed Arcmira transcripts included. Starting an on-demand Arcmira transcript or translation for an unindexed video throws `write_tool_required`. Limits: 30 seconds, 40 API calls, and 12,000 characters of output in total, 3,000 per string, and 100 items per array. |
+| `arcmira_execute_write` | `code` | The same as `arcmira_execute_read`, with the account writes added: `arcmira.monitors.create`, `arcmira.monitors.update` (including `paused`), `arcmira.monitors.addEntities`, `arcmira.monitors.addName` and `arcmira.monitors.attachTrackers`. It also starts on-demand Arcmira transcripts and translations for unindexed videos. Nothing is deleted. |
 | `arcmira_youtube_search` | `query?`, `channel?`, `about?`, `by?`, `kind?`, `after?`, `before?`, `source?`, `limit?` | One `GET /v1/search`, with no program, after one `GET /v1/entities/resolve` per name given in `channel`, `about` or `by` (ids pass through). Omit `query` when narrowing by `channel`, `about` or `by` to browse newest passages first. Each result is a passage: its `lines` (with `Name: ` labels where the speaker is known), `video_title`, `channel_name`, `published_at`, `start_seconds`, `watch_url`, `video_id`, `channel_id`, `source`, and the `speakers` and `about` entities as ids with names. The answer also carries `window`, `as_of`, the API's `note`, its `suggested_monitor` on `/mcp`, and `search_index`, `freshness`, `access` or `unlock` when the API sends them. With neither `after` nor `before`, it covers the last 90 days. |
-| `arcmira_youtube_transcript` | `video`, `start?`, `language?` | One video's whole transcript in windows. `video` is the 11-character id or any youtube.com or youtu.be link. Each result is a JSON block (`video` with title, channel, publish date and `duration_seconds`; `start`, `next_start`, `line_count`, `source`, `language`, `speakers`, `rows_billed`) and then the window's lines as `[second] Speaker: words`, at most 12,000 characters together. `next_start` is the whole second to pass as `start` for the next window and is `null` after the last line. |
+| `arcmira_youtube_transcript` | `video`, `quality?`, `start?`, `language?` | One video's whole transcript in windows. `video` is the 11-character id or any youtube.com or youtu.be link. Omit `quality` to serve an indexed Arcmira transcript by default and fall back to YouTube captions on unindexed videos, or pass `quality: "arcmira"` or `"youtube"`. Each result is a JSON block (`video` with title, channel, publish date and `duration_seconds`; `start`, `next_start`, `line_count`, `source`, `language`, `speakers`, `rows_billed`) and then the window's lines as `[second] Speaker: words`, at most 12,000 characters together. `next_start` is the whole second to pass as `start` for the next window and is `null` after the last line. |
 | `arcmira_feedback` | `category`, `note`, `request_id?`, `call_id?` | One `POST /v1/feedback` of type `experience`. `category` is `wrong_entity`, `bad_data`, `missing`, `slow`, `confusing` or `other`; `note` says what happened. Returns the feedback id. |
 
 `https://mcp.arcmira.com/mcp/apps` serves 12 named, typed tools (`arcmira_youtube_search`, `arcmira_youtube_transcript`, mentions, momentum, sponsors, recommendations, episodes, monitors, alerts, and feedback), on the same sign-in, for directories that take named tools and no program runner. It sends no server instructions and serves no skills.
 
 Every tool also takes an optional `intent`, at most 300 characters: the user's request in a few words. A host that omits it loses nothing.
 
-`arcmira_describe`, `arcmira_youtube_search` and `arcmira_youtube_transcript` are annotated read-only and idempotent, and `arcmira_execute_read` is annotated read-only. Every API request a read-only tool's call sends carries the header `x-arcmira-read-only: 1`, so no read-only tool starts a Premium transcript or translation. Metered reads use credits from your plan, then the on-demand budget you set in the dashboard: a search uses 4 credits per passage past the first 5, a captions read 4 credits per started 15 minutes of its window, and a Premium transcript 60 credits per started 15 minutes of the whole video. `arcmira.price(video)` returns that price beforehand and uses no credits. Results that are empty, an error, truncated or a resolve `ask` carry `call_id` (`mcpc_...`), which `arcmira_feedback` takes to name the call.
+`arcmira_describe`, `arcmira_youtube_search` and `arcmira_youtube_transcript` are annotated read-only and idempotent, and `arcmira_execute_read` is annotated read-only. Every API request a read-only tool's call sends carries the header `x-arcmira-read-only: 1`, so already-indexed Arcmira transcripts serve directly (`200 ready`) while no read-only tool starts an on-demand transcription or translation. Metered reads use credits from your plan, then the on-demand budget you set in the dashboard (`$1.30` per `1,000` on-demand credits on Pro, Pro+, and Ultra): a search uses 4 credits per passage past the first 5, a YouTube captions read (`quality: "youtube"`) uses 5 credits per started 5 minutes (60 credits/hour) of its window, and a diarized Arcmira transcript uses 10 credits per started 5 minutes (120 credits/hour; first 1,000 diarized hours each UTC month half price on Ultra; 0 credits on repeat reads) of the whole video on all signed-in plans. `arcmira.price(video)` returns that price beforehand and uses no credits. Results that are empty, an error, truncated or a resolve `ask` carry `call_id` (`mcpc_...`), which `arcmira_feedback` takes to name the call.
 
 ### Client methods
 
 | Method | Fronts | Use it for |
 |---|---|---|
 | `arcmira.resolve(q, { type?, context?, limit? })` | `GET /v1/entities/resolve` | A name, `@handle`, URL or `UC` id to `best`, `suggested`, or `ask` with options |
-| `arcmira.search({ query?, channelIds?, about?, speakerIds?, kind?, entityIds?, after?, before?, source?, limit? })` | `GET /v1/search` | Spoken slices for one topic, or omit `query` with a filter to browse newest passages first |
+| `arcmira.search({ query?, channelIds?, channel?, about?, speakerIds?, kind?, entityIds?, after?, before?, source?, limit? })` | `GET /v1/search` | Spoken slices for one topic, or omit `query` with a filter to browse newest passages first |
 | `arcmira.mentions({ entityId, channelId?, mode?, after?, before?, limit?, cursor? })` | `GET /v1/mentions` | Has X mentioned Y, first seen, last seen. `mode`: `both`, `mentions`, or `appearances` (people only) |
 | `arcmira.momentum(entityId, { days? })` | `GET /v1/entities/{id}/momentum` | The last `days` (7 to 365, default 30) against the prior `days`, with a verdict and top shows. 10 credits a call |
 | `arcmira.sponsors(channelId, { minAdReads?, status?, limit? })` | `GET /v1/channels/{id}/sponsors` | Recurring sponsors of one show |
-| `arcmira.recommendations(entityId, { kind?, channelId?, after?, before?, limit?, cursor? })` | `GET /v1/recommendations?entity_id=` | Who recommends one entity, sponsored or organic, with the quote |
-| `arcmira.episodes(channelId, { limit?, after?, before? })` | `GET /v1/channels/{id}/videos` | Newest indexed episodes, with the `video_id` the others take |
-| `arcmira.transcript(videoIdOrUrl, { quality?, language?, timestamps?, start?, end?, retry? })` | `GET /v1/transcripts/{video_id}` | The transcript of one video, captions or Premium, whole or a window |
+| `arcmira.recommendations(entityId, { kind?, class?, channelId?, after?, before?, limit?, cursor? })` | `GET /v1/recommendations?entity_id=` | Who recommends one entity, sponsored, organic or mention, with the quote |
+| `arcmira.episodes(channelId, { limit?, after?, before?, cursor? })` | `GET /v1/channels/{id}/videos` | Newest indexed episodes, with the `video_id` the others take and `next_cursor` pagination |
+| `arcmira.transcript(videoIdOrUrl, { quality?, language?, timestamps?, start?, end?, max_chars?, fields?, retry? })` | `GET /v1/transcripts/{video_id}` | The transcript of one video, Arcmira (default on indexed videos) or YouTube captions (`quality: "youtube"`), whole, windowed, or paginated via `max_chars` |
 | `arcmira.occurrences({ channelIds?, entityIds?, videoIds?, types?, mode?, after?, before?, limit? })` | `GET /v1/mentions/counts` | What shows talk about, what they share, what one episode mentions |
-| `arcmira.price(videoIdOrUrl)` | `GET /v1/transcripts/{video_id}/quote` | Credits a Premium read of the whole video would use. Uses no credits |
+| `arcmira.price(videoIdOrUrl)` | `GET /v1/transcripts/{video_id}/quote` | Credits an Arcmira transcript read of the whole video would use. Uses no credits |
 | `arcmira clip` *(CLI: `npm i -g arcmira`)* | Local on your machine | Optional local MP4 cut up to 1080p (video never passes through Arcmira servers); `--studio` saves timestamps to My Clips |
 | `arcmira.status({ channelId? })` | `GET /v1/channels/{id}/coverage`, `GET /v1/me` | Coverage and index date, or account plan, credits and on-demand budget |
 | `arcmira.monitors.list()` / `trackers(id)` / `alerts(id)` | `GET /v1/monitors*` | List monitors, followed trackers, and sent alerts |

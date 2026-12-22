@@ -109,15 +109,15 @@ export interface SearchMetaInput {
 }
 
 export interface Surface {
-  /** What a transcript tool says where the API's advice names a quality argument it does not take. */
+  /** What a transcript tool says where the API's advice names an on-demand transcription that a read-only tool cannot start. */
   readonly transcript: {
     /** A video with no caption lines. */
     readonly unavailable: string;
-    /** The note on a transcript Arcmira holds in a state other than ready, such as a Premium transcription still running. */
+    /** The note on a transcript Arcmira holds in a state other than ready, such as an Arcmira transcription still running. */
     readonly notReady: string | undefined;
-    /** The note on captions read for an account whose default quality is Premium, given the rest of the API's note. */
-    readonly noPremium: (rest: string) => string;
-    /** The note on captions read in a language the account's Premium transcript has not been translated into, given the rest of the API's note. */
+    /** The note on YouTube captions returned when a video does not have an indexed Arcmira transcript yet, given the rest of the API's note. */
+    readonly noArcmira: (rest: string) => string;
+    /** The note on YouTube captions read in a language the account's Arcmira transcript has not been translated into, given the rest of the API's note. */
     readonly notTranslated: (rest: string, language: string) => string;
   };
   /** A note as this surface shows it. */
@@ -134,8 +134,8 @@ export interface Surface {
   searchMeta(input: SearchMetaInput): Record<string, unknown>;
 }
 
-const START_PREMIUM = 'arcmira_execute_write starts one with arcmira.transcript(video, { quality: "premium" }), and that read uses credits.';
-const NO_PREMIUM = 'These are captions because this account has no Premium transcript of this video.';
+const START_ARCMIRA = 'arcmira_execute_write starts one with arcmira.transcript(video, { quality: "arcmira" }), and that read uses credits.';
+const NO_ARCMIRA = 'These are YouTube captions because this video does not have an indexed Arcmira transcript yet.';
 const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' ');
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -148,15 +148,15 @@ const knownFields = (body: unknown, fields: readonly string[]) => {
   return from && pick(from, fields);
 };
 
-const PROGRAM_UNAVAILABLE = `When a video has no caption track, its transcript comes only from a Premium transcription, which this tool never starts: ${START_PREMIUM}`;
+const PROGRAM_UNAVAILABLE = `When a video has no caption track, its transcript comes only from an Arcmira transcription, which this tool never starts: ${START_ARCMIRA}`;
 
 /** /mcp: the API's words and unlocks, untouched, plus where the program tool takes over. */
 export const PROGRAM_SURFACE: Surface = {
   transcript: {
     unavailable: PROGRAM_UNAVAILABLE,
     notReady: PROGRAM_UNAVAILABLE,
-    noPremium: (rest) => joined(rest, NO_PREMIUM, START_PREMIUM),
-    notTranslated: (rest, language) => joined(rest, `These are captions because the account's Premium transcript of this video has not been translated into ${language}.`),
+    noArcmira: (rest) => joined(rest, NO_ARCMIRA, START_ARCMIRA),
+    notTranslated: (rest, language) => joined(rest, `These are YouTube captions because the account's Arcmira transcript of this video has not been translated into ${language}.`),
   },
   note: (text) => text || undefined,
   link: (url) => url || undefined,
@@ -313,7 +313,7 @@ export const APPS_SURFACE: Surface = {
   transcript: {
     unavailable: NO_CAPTION_TRACK,
     notReady: undefined,
-    noPremium: (rest) => rest,
+    noArcmira: (rest) => rest,
     notTranslated: (rest) => rest,
   },
   note: planFree,

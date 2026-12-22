@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.29: default-Arcmira transcripts, inline execute reference, validation and updated credit rates
+
+- Switched transcript quality to `arcmira` (default on indexed videos) vs `youtube` captions and search `source` to `arcmira`, adding optional `quality` to `arcmira_youtube_transcript` while accepting legacy `premium`, `captions` and `arcmira_premium` aliases.
+- Summarized core `arcmira.*` methods, bounds, IDs and response keys in `arcmira_execute_read` and `arcmira_execute_write`, with client-side validation (`retryable: false`) and `async function` wrapper unwrapping.
+- Added `episodes` cursors, `transcript` `max_chars`/`fields`, `search` optional-query browsing and `channel` alias, `recommendations` `mention`/`class`, `weekly` monitors, and the `youtube-clipper` skill.
+- Synced docs, plugins and skills to current plan credits and 5-minute transcript rates, and matched both canonical and legacy `read_only_request` refusals during rollout.
+
 ## 0.10.28: /mcp/apps expands to twelve typed tools
 
 `/mcp/apps` now exposes twelve individual, typed tools covering transcript search, full transcripts, chronological mentions, entity momentum, channel sponsors, recommendations, indexed channel episodes, monitor management, alerts and feedback, with no JavaScript program runner. This follows the API update of 2026-12-10 that accepts `?listing=` resource tags on `/mcp/apps`.

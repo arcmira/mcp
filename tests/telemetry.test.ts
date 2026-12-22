@@ -192,6 +192,26 @@ describe('tool-call telemetry', () => {
     assert.deepEqual(gated, { ok: false, error_code: 'plan_required', truncated: false, calls: null, result_chars: gated.result_chars });
   });
 
+  it('preserves exact preflight validation error codes with zero upstream calls in posted records', async () => {
+    const cases: Array<[string, string]> = [
+      ['return await arcmira.search({ query: "a" });', 'invalid_query'],
+      ['return await arcmira.search({ query: "AI agents", limit: 99 });', 'invalid_request'],
+      ['return await arcmira.sponsors("TBPN");', 'id_required'],
+      ['return await arcmira.episodes("UC-DRzaGnL_vtBUpCFH5M0tg", { after: "2026-02-30" });', 'invalid_date'],
+      ['return await arcmira.transcript("not-a-valid-video-id");', 'invalid_video'],
+    ];
+    for (const [code, expectedCode] of cases) {
+      const { reply, posts } = await run('arcmira_execute_read', { code });
+      assert.equal(reply.result.isError, true, expectedCode);
+      assert.equal(posts.length, 1, expectedCode);
+      assert.equal(posts[0]?.body.outline.ok, false, expectedCode);
+      assert.equal(posts[0]?.body.outline.error_code, expectedCode, expectedCode);
+      assert.equal(posts[0]?.body.outline.calls, 0, expectedCode);
+      assert.deepEqual(posts[0]?.body.api_calls, [], expectedCode);
+      assert.match(String(posts[0]?.body.call_id), /^mcpc_[0-9a-f]{32}$/, expectedCode);
+    }
+  });
+
   it('the sandbox outbound sends the call id and tool upstream with the credential', async () => {
     const proxy = new ApiOutbound(
       { props: { key: 'arc_sk_secret', client: 'claude-ai/1.0', call: { id: 'mcpc_0123', tool: 'arcmira_execute_read' } } } as unknown as ExecutionContext,

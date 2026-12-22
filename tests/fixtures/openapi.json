@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Arcmira API",
-    "description": "YouTube transcript search and monitoring. Search transcripts for timestamped passages. Find mentions of people, organizations, products and topics; research channel sponsors and recommendations; retrieve creator captions or Premium transcripts with speaker identification; and monitor entities for new mentions. Official API guides: https://arcmira.com/docs. An explicit Premium read uses credits from the account's plan, then its on-demand budget.",
+    "description": "YouTube transcript search and monitoring. Search transcripts for timestamped passages. Find mentions of people, organizations, products and topics; research channel sponsors and recommendations; retrieve speaker-labeled Arcmira transcripts (22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers) or raw YouTube captions; and monitor entities for new mentions. Official API guides: https://arcmira.com/docs. Arcmira transcript unlocks use credits from your plan, then your on-demand budget.",
     "version": "1.0.0",
     "contact": {
       "name": "Arcmira",
@@ -36,7 +36,7 @@
         }
       },
       "RateLimit-Limit": {
-        "description": "Requests allowed per 60-second window for this credential, as GET /v1/me rate_limit reports.",
+        "description": "Requests allowed per 60-second window for this endpoint. Data routes use the account or explicit key ladder. GET /v1/me uses its separate 60/minute heartbeat bucket. Enterprise data and heartbeat requests are unlimited and omit these headers.",
         "schema": {
           "type": "integer"
         }
@@ -286,8 +286,43 @@
                     "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
                   },
                   "offer": {
-                    "type": "null",
-                    "description": "Reserved for the agent-discount offer. Always null today."
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "trial_days": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_credits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_usd": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "terms": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trial_days",
+                      "monthly_credits",
+                      "monthly_usd",
+                      "terms"
+                    ],
+                    "description": "Trial and plan facts when an eligible offer exists."
                   },
                   "action": {
                     "type": "object",
@@ -324,6 +359,10 @@
                 "type": "integer",
                 "description": "Present on rate gates. Mirrors the Retry-After header."
               },
+              "retryable": {
+                "type": "boolean",
+                "description": "Present as false on quota and spend-limit refusals when retrying unchanged cannot succeed."
+              },
               "details": {
                 "type": "object",
                 "properties": {
@@ -336,6 +375,88 @@
                   "url": {
                     "type": "string",
                     "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "description": "On quote_already_confirmed: the existing ingest job id to poll with GET /v1/ingest/jobs/{job_id}."
+                  },
+                  "fits_in_plan": {
+                    "type": "object",
+                    "properties": {
+                      "video_count": {
+                        "type": "integer",
+                        "description": "Number of newest videos that fit within available credits."
+                      },
+                      "total_requested_videos": {
+                        "type": "integer"
+                      },
+                      "excluded_videos": {
+                        "type": "integer"
+                      },
+                      "selection_order": {
+                        "type": "string",
+                        "enum": [
+                          "newest_first",
+                          "request_order"
+                        ]
+                      },
+                      "video_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "description": "Total credits used by the fits_in_plan subset."
+                      },
+                      "from_plan": {
+                        "type": "integer"
+                      },
+                      "from_on_demand": {
+                        "type": "integer"
+                      },
+                      "eta_seconds": {
+                        "type": "integer",
+                        "description": "Estimated completion time in seconds for the fits_in_plan subset."
+                      }
+                    },
+                    "required": [
+                      "video_count",
+                      "video_ids",
+                      "credits",
+                      "eta_seconds"
+                    ],
+                    "description": "On batch ingest 402 refusals: the newest subset of videos that fits within your plan and on-demand budget."
+                  },
+                  "recommended_action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm_all",
+                      "present_two_options",
+                      "narrow_or_split_request",
+                      "retry_after_reset"
+                    ]
+                  },
+                  "recovery_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "plan_math": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "scan_diagnostics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "quote_budget": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
@@ -435,6 +556,11 @@
             "description": "The Idempotency-Key was sent before with a different request body. Send a new key for a new request."
           },
           {
+            "code": "idempotency_key_reused",
+            "type": "conflict_error",
+            "description": "The Idempotency-Key was already used for a different quote_id. Send a new Idempotency-Key for a new quote."
+          },
+          {
             "code": "idempotency_result_expired",
             "type": "conflict_error",
             "description": "The original one-time signing secret is no longer valid. Use a new request key for a new rotation."
@@ -460,6 +586,11 @@
             "code": "invalid_cursor",
             "type": "invalid_request_error",
             "description": "The continuation is invalid, expired, or belongs to another query. Restart without cursor."
+          },
+          {
+            "code": "invalid_digest_interval",
+            "type": "invalid_request_error",
+            "description": "Custom digest cadence requires a supported digest_interval_unit (hours or days) and digest_interval_value, and interval fields are only valid when notify_frequency is custom."
           },
           {
             "code": "invalid_email_recipients",
@@ -492,6 +623,11 @@
             "description": "The video_id path segment is not an 11-character YouTube id."
           },
           {
+            "code": "job_not_found",
+            "type": "not_found",
+            "description": "No ingest job with this job_id exists on the account."
+          },
+          {
             "code": "job_requires_account",
             "type": "authentication_error",
             "gate": "key",
@@ -517,6 +653,11 @@
             "type": "quota_exceeded",
             "gate": "rows",
             "description": "The account's included credits are used up and the person the key or token acts for has reached their monthly on-demand limit in it. Nothing was charged, and there is no unlock. details.limit carries the limit and what is used, in US cents. An admin raises the limit on the Team page (https://arcmira.com/dashboard/members), or it resets with the month."
+          },
+          {
+            "code": "missing_idempotency_key",
+            "type": "invalid_request_error",
+            "description": "This operation requires an Idempotency-Key header. Send 1 to 255 printable ASCII characters (0x21 to 0x7E)."
           },
           {
             "code": "monitor_creation_unavailable",
@@ -569,13 +710,38 @@
             "code": "premium_transcript_requested",
             "type": "permission_error",
             "gate": "exposure_law",
-            "description": "Premium transcript text needs a plan with Premium transcripts."
+            "description": "Arcmira transcript text needs a plan with Arcmira transcripts."
           },
           {
             "code": "quota_exceeded",
             "type": "quota_exceeded",
             "gate": "rows",
             "description": "The read needs more credits than the plan, then the on-demand budget, have left. Nothing was charged. details.limit carries the plan credits or the on-demand budget the read met, with what is used and when it resets. unlock.url upgrades the plan or raises the budget."
+          },
+          {
+            "code": "quote_already_confirmed",
+            "type": "conflict_error",
+            "description": "This quote was already confirmed under another Idempotency-Key. details.job_id names the existing job to poll with GET /v1/ingest/jobs/{job_id}."
+          },
+          {
+            "code": "quote_expired",
+            "type": "conflict_error",
+            "description": "The ingest quote expired or its quote_token did not match. Request a new quote with POST /v1/ingest/quote."
+          },
+          {
+            "code": "quote_not_found",
+            "type": "not_found",
+            "description": "No ingest quote with this quote_id exists on the account."
+          },
+          {
+            "code": "quote_range_too_deep",
+            "type": "conflict_error",
+            "description": "This range is too far back to scan in one quote. Pass specific video IDs (up to 50) or use ranges closer to today."
+          },
+          {
+            "code": "quote_stale",
+            "type": "conflict_error",
+            "description": "The account credit balance changed after this quote was created. Nothing was reserved. Request a new quote with POST /v1/ingest/quote."
           },
           {
             "code": "rate_limited",
@@ -586,7 +752,7 @@
           {
             "code": "read_only_request",
             "type": "permission_error",
-            "description": "The request carried the `x-arcmira-read-only` header and would have used credits beyond the read itself, for a Premium transcript, a translation, or more sponsors or receipts. Nothing was charged. Any value other than `0` marks the request; `1` is the form to send. Send the request without the header to do it. From the MCP server, run the same read in `arcmira_execute_write`. A submit for a Premium transcript the account already owns is refused the same way: read the transcript with GET instead."
+            "description": "The request carried the `x-arcmira-read-only` header and would have started an on-demand Arcmira transcript, a translation, or used credits beyond the read itself for more sponsors or receipts. Nothing was charged. Already-indexed Arcmira transcripts still serve 200 ready on read-only requests. Any value other than `0` marks the request; `1` is the form to send. Send the request without the header to do it. From the MCP server, run the same read in `arcmira_execute_write`. A submit for an Arcmira transcript the account already owns is refused the same way: read the transcript with GET instead."
           },
           {
             "code": "recipient_upgrade_required",
@@ -655,6 +821,11 @@
             "description": "The Terms of Service changed since the person the key or token acts for last accepted them. This call was not run. Continuing to use the API accepts the updated terms, so the same call succeeds when sent again. details.url is the terms page. Sent once per person."
           },
           {
+            "code": "too_many_items",
+            "type": "invalid_request_error",
+            "description": "The quote expanded past the 500-video cap per request. Narrow the channels or date ranges and request a new quote."
+          },
+          {
             "code": "tracker_create_retired",
             "type": "invalid_request_error",
             "description": "POST /v1/trackers is retired (HTTP 410): a tracker lives inside a monitor. Follow an entity id or an exact name with POST /v1/monitors/{id}/entities, which creates the tracker in that monitor."
@@ -677,7 +848,7 @@
           {
             "code": "transcript_fetching",
             "type": "server_error",
-            "description": "The caption track is being fetched, or the transcript translated, now (HTTP 503). Retry-After carries the wait; nothing was charged."
+            "description": "The caption track is being fetched, or the transcript translated, now; or a caption fetch did not succeed or could not be queued and none is running, which the message says (HTTP 503). Retry-After carries the wait: for a caption fetch 10 seconds, or up to 120 after repeated failed fetches of the video; nothing was charged."
           },
           {
             "code": "transcript_requires_account",
@@ -1031,11 +1202,23 @@
         "properties": {
           "quarters": {
             "type": "integer",
-            "description": "Number of 15-minute blocks in the video, ceiling'd, minimum 1."
+            "description": "Number of 15-minute quarters in the video, ceiling'd, minimum 1. Legacy: the price is set per 5-minute block."
+          },
+          "blocks": {
+            "type": "integer",
+            "description": "Number of started 5-minute blocks in the video, minimum 1. Speaker-labeled Arcmira transcripts use 10 credits a block (2 credits a minute)."
+          },
+          "half_price_blocks": {
+            "type": "integer",
+            "description": "Blocks priced at Ultra's half-price rate, 5 credits a block, from the first 1,000 speaker-labeled hours each UTC month. 0 on every other plan."
+          },
+          "credits": {
+            "type": "integer",
+            "description": "Credits the whole video uses: 10 per block, 5 per half-price block."
           },
           "rows": {
             "type": "integer",
-            "description": "Credits the whole video uses, in rows: 300 credits per 15-minute block (75 rows; a row is 4 credits)."
+            "description": "credits in rows, rounded up (a row is 4 credits). max_rows is compared against it."
           }
         },
         "required": [
@@ -1098,7 +1281,7 @@
               },
               "amount": {
                 "type": "number",
-                "description": "The on-demand budget a month, in credits ($0.002 a credit). Carried by quota_exceeded and spend_limit_exceeded when on-demand usage is on."
+                "description": "The on-demand budget a month, in credits ($0.0013 a credit on Pro/Pro+, $0.001 on Ultra). Carried by quota_exceeded and spend_limit_exceeded when on-demand usage is on."
               },
               "used": {
                 "type": "number",
@@ -1170,7 +1353,7 @@
               },
               "amount": {
                 "type": "number",
-                "description": "The Premium transcript hours Ultra plan credits cover a month. Carried by fair_use_cap."
+                "description": "The Arcmira transcript hours Ultra plan credits cover a month. Carried by fair_use_cap."
               },
               "used": {
                 "type": "number",
@@ -1251,7 +1434,7 @@
               "failed",
               "refunded"
             ],
-            "description": "Coarse outcome: pending until the Premium transcript is servable (ready), the job failed, or it was refunded."
+            "description": "Coarse outcome: pending until the Arcmira transcript is servable (ready), the job failed, or it was refunded."
           },
           "status": {
             "type": "string",
@@ -1265,7 +1448,7 @@
               "refund_pending",
               "refunded"
             ],
-            "description": "Request status. Values: queued (accepted; audio download not started), downloading (fetching the video audio), transcribing (premium speech-to-text is running), analyzing (entity/commercial analysis is running), complete (premium transcript is servable via GET /v1/transcripts/{video_id}), failed (rejected intent, or a legacy request needing accounting review), refund_pending (refund transaction must still complete), refunded (terminal failure; the charge was returned and the unlock this request granted was revoked)."
+            "description": "Request status. Values: queued (accepted; audio download not started), downloading (fetching the video audio), transcribing (Arcmira speech-to-text is running), analyzing (entity/commercial analysis is running), complete (Arcmira transcript is servable via GET /v1/transcripts/{video_id}), failed (rejected intent, or a legacy request needing accounting review), refund_pending (refund transaction must still complete), refunded (terminal failure; the charge was returned and the unlock this request granted was revoked)."
           },
           "stage": {
             "type": [
@@ -1301,6 +1484,22 @@
                   "mixed"
                 ],
                 "description": "Where the credits came from. included is the plan's credits, on_demand is the on-demand budget, mixed is both. Present once the job is funded."
+              },
+              "covered_extra_credits": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "description": "Extra credits Arcmira covered on the house for a complimentary overshoot. Never billed or carried forward."
+              },
+              "balance_after": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Remaining credit balance after a complimentary overshoot (0 until resets_at)."
+              },
+              "resets_at": {
+                "type": "string",
+                "description": "UTC date (YYYY-MM-DD) when monthly plan credits reset after a complimentary overshoot."
               }
             },
             "required": [
@@ -1308,6 +1507,10 @@
               "amount"
             ],
             "description": "What the job charged. Absent only on legacy requests."
+          },
+          "note": {
+            "type": "string",
+            "description": "Factual billing note when Arcmira covered extra credits on the house."
           },
           "eta_seconds": {
             "type": "integer",
@@ -1335,7 +1538,7 @@
           },
           "status_url": {
             "type": "string",
-            "description": "Absolute URL to read again for this job: GET /v1/transcripts/{video_id}?quality=premium, which answers 202 while it transcribes, 200 ready once it is done, and 200 failed if it failed."
+            "description": "Absolute URL to read again for this job: GET /v1/transcripts/{video_id}?quality=arcmira, which answers 202 while it transcribes, 200 ready once it is done, and 200 failed if it failed."
           }
         },
         "required": [
@@ -1347,7 +1550,7 @@
           "created_at",
           "status_url"
         ],
-        "description": "A Premium transcript job with its processing state, charge and URL for reading the transcript again."
+        "description": "An Arcmira transcript job with its processing state, charge and URL for reading the transcript again."
       },
       "HealthResponse": {
         "type": "object",
@@ -1563,8 +1766,11 @@
             "description": "Scopes granted to this API key, e.g. read, monitors:write, trackers:write, recommendations:read."
           },
           "rate_limit": {
-            "type": "integer",
-            "description": "Requests allowed per 60-second window for this key: 600 for enterprise, 240 for other paid tiers, 60 for free, unless a per-key override is set."
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Requests allowed per 60-second window for this account: 15 for free, 60 for Pro, 120 for Pro+, 240 for Ultra, and null for unlimited Enterprise, unless a per-key override is set."
           },
           "recommendations_api_enabled": {
             "type": "boolean",
@@ -1654,7 +1860,7 @@
                           "integer",
                           "null"
                         ],
-                        "description": "The on-demand budget in credits. On-demand usage costs $0.002 a credit, so this is the dollar budget divided by 0.002. Null when uncapped or off."
+                        "description": "The on-demand budget in credits ($0.0013 a credit on Pro/Pro+, $0.001 on Ultra). Null when uncapped or off."
                       },
                       "used": {
                         "type": "integer",
@@ -1674,7 +1880,7 @@
                   "granted",
                   "on_demand"
                 ],
-                "description": "The month in credits, the primary measure of usage. Every read uses credits from the plan, then the on-demand budget. An included plan credit is valued at $0.001; on-demand usage costs $0.002 a credit. A row is 4 credits. Present only when the credits ledger decides access."
+                "description": "The month in credits, the primary measure of usage. Every read uses credits from the plan, then the on-demand budget ($0.0013 a credit on Pro and Pro+, $0.001 on Ultra). A row is 4 credits. Present only when the credits ledger decides access."
               }
             },
             "required": [
@@ -1724,10 +1930,10 @@
           "quality": {
             "type": "string",
             "enum": [
-              "captions",
-              "premium"
+              "arcmira",
+              "youtube"
             ],
-            "description": "Default transcript quality. Platform default: captions."
+            "description": "Default transcript quality. Platform default: arcmira."
           },
           "language": {
             "type": "string",
@@ -1818,7 +2024,7 @@
           },
           "rows_allotted": {
             "type": "integer",
-            "description": "Plan credits a month, in rows (a row is 4 credits), on a paid plan. On the free plan, the account's allotment from before credits (1,000 for a new account). The free plan has 1,000 credits a month; read the balance from usage.credits on GET /v1/me."
+            "description": "Plan credits a month, in rows (a row is 4 credits), on a paid plan. On the free plan, the account's allotment from before credits (1,000 for a new account). The free plan has 600 credits a month; read the balance from usage.credits on GET /v1/me."
           },
           "next": {
             "type": "string",
@@ -2804,8 +3010,43 @@
                     "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
                   },
                   "offer": {
-                    "type": "null",
-                    "description": "Reserved for the agent-discount offer. Always null today."
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "trial_days": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_credits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_usd": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "terms": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trial_days",
+                      "monthly_credits",
+                      "monthly_usd",
+                      "terms"
+                    ],
+                    "description": "Trial and plan facts when an eligible offer exists."
                   },
                   "action": {
                     "type": "object",
@@ -2842,6 +3083,10 @@
                 "type": "integer",
                 "description": "Present on rate gates. Mirrors the Retry-After header."
               },
+              "retryable": {
+                "type": "boolean",
+                "description": "Present as false on quota and spend-limit refusals when retrying unchanged cannot succeed."
+              },
               "details": {
                 "type": "object",
                 "properties": {
@@ -2854,6 +3099,88 @@
                   "url": {
                     "type": "string",
                     "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "description": "On quote_already_confirmed: the existing ingest job id to poll with GET /v1/ingest/jobs/{job_id}."
+                  },
+                  "fits_in_plan": {
+                    "type": "object",
+                    "properties": {
+                      "video_count": {
+                        "type": "integer",
+                        "description": "Number of newest videos that fit within available credits."
+                      },
+                      "total_requested_videos": {
+                        "type": "integer"
+                      },
+                      "excluded_videos": {
+                        "type": "integer"
+                      },
+                      "selection_order": {
+                        "type": "string",
+                        "enum": [
+                          "newest_first",
+                          "request_order"
+                        ]
+                      },
+                      "video_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "description": "Total credits used by the fits_in_plan subset."
+                      },
+                      "from_plan": {
+                        "type": "integer"
+                      },
+                      "from_on_demand": {
+                        "type": "integer"
+                      },
+                      "eta_seconds": {
+                        "type": "integer",
+                        "description": "Estimated completion time in seconds for the fits_in_plan subset."
+                      }
+                    },
+                    "required": [
+                      "video_count",
+                      "video_ids",
+                      "credits",
+                      "eta_seconds"
+                    ],
+                    "description": "On batch ingest 402 refusals: the newest subset of videos that fits within your plan and on-demand budget."
+                  },
+                  "recommended_action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm_all",
+                      "present_two_options",
+                      "narrow_or_split_request",
+                      "retry_after_reset"
+                    ]
+                  },
+                  "recovery_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "plan_math": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "scan_diagnostics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "quote_budget": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
@@ -3707,8 +4034,43 @@
                     "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
                   },
                   "offer": {
-                    "type": "null",
-                    "description": "Reserved for the agent-discount offer. Always null today."
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "trial_days": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_credits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_usd": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "terms": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trial_days",
+                      "monthly_credits",
+                      "monthly_usd",
+                      "terms"
+                    ],
+                    "description": "Trial and plan facts when an eligible offer exists."
                   },
                   "action": {
                     "type": "object",
@@ -3745,6 +4107,10 @@
                 "type": "integer",
                 "description": "Present on rate gates. Mirrors the Retry-After header."
               },
+              "retryable": {
+                "type": "boolean",
+                "description": "Present as false on quota and spend-limit refusals when retrying unchanged cannot succeed."
+              },
               "details": {
                 "type": "object",
                 "properties": {
@@ -3757,6 +4123,88 @@
                   "url": {
                     "type": "string",
                     "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "description": "On quote_already_confirmed: the existing ingest job id to poll with GET /v1/ingest/jobs/{job_id}."
+                  },
+                  "fits_in_plan": {
+                    "type": "object",
+                    "properties": {
+                      "video_count": {
+                        "type": "integer",
+                        "description": "Number of newest videos that fit within available credits."
+                      },
+                      "total_requested_videos": {
+                        "type": "integer"
+                      },
+                      "excluded_videos": {
+                        "type": "integer"
+                      },
+                      "selection_order": {
+                        "type": "string",
+                        "enum": [
+                          "newest_first",
+                          "request_order"
+                        ]
+                      },
+                      "video_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "description": "Total credits used by the fits_in_plan subset."
+                      },
+                      "from_plan": {
+                        "type": "integer"
+                      },
+                      "from_on_demand": {
+                        "type": "integer"
+                      },
+                      "eta_seconds": {
+                        "type": "integer",
+                        "description": "Estimated completion time in seconds for the fits_in_plan subset."
+                      }
+                    },
+                    "required": [
+                      "video_count",
+                      "video_ids",
+                      "credits",
+                      "eta_seconds"
+                    ],
+                    "description": "On batch ingest 402 refusals: the newest subset of videos that fits within your plan and on-demand budget."
+                  },
+                  "recommended_action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm_all",
+                      "present_two_options",
+                      "narrow_or_split_request",
+                      "retry_after_reset"
+                    ]
+                  },
+                  "recovery_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "plan_math": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "scan_diagnostics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "quote_budget": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
@@ -4105,8 +4553,43 @@
                     "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
                   },
                   "offer": {
-                    "type": "null",
-                    "description": "Reserved for the agent-discount offer. Always null today."
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "trial_days": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_credits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_usd": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "terms": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trial_days",
+                      "monthly_credits",
+                      "monthly_usd",
+                      "terms"
+                    ],
+                    "description": "Trial and plan facts when an eligible offer exists."
                   },
                   "action": {
                     "type": "object",
@@ -4143,6 +4626,10 @@
                 "type": "integer",
                 "description": "Present on rate gates. Mirrors the Retry-After header."
               },
+              "retryable": {
+                "type": "boolean",
+                "description": "Present as false on quota and spend-limit refusals when retrying unchanged cannot succeed."
+              },
               "details": {
                 "type": "object",
                 "properties": {
@@ -4155,6 +4642,88 @@
                   "url": {
                     "type": "string",
                     "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "description": "On quote_already_confirmed: the existing ingest job id to poll with GET /v1/ingest/jobs/{job_id}."
+                  },
+                  "fits_in_plan": {
+                    "type": "object",
+                    "properties": {
+                      "video_count": {
+                        "type": "integer",
+                        "description": "Number of newest videos that fit within available credits."
+                      },
+                      "total_requested_videos": {
+                        "type": "integer"
+                      },
+                      "excluded_videos": {
+                        "type": "integer"
+                      },
+                      "selection_order": {
+                        "type": "string",
+                        "enum": [
+                          "newest_first",
+                          "request_order"
+                        ]
+                      },
+                      "video_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "description": "Total credits used by the fits_in_plan subset."
+                      },
+                      "from_plan": {
+                        "type": "integer"
+                      },
+                      "from_on_demand": {
+                        "type": "integer"
+                      },
+                      "eta_seconds": {
+                        "type": "integer",
+                        "description": "Estimated completion time in seconds for the fits_in_plan subset."
+                      }
+                    },
+                    "required": [
+                      "video_count",
+                      "video_ids",
+                      "credits",
+                      "eta_seconds"
+                    ],
+                    "description": "On batch ingest 402 refusals: the newest subset of videos that fits within your plan and on-demand budget."
+                  },
+                  "recommended_action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm_all",
+                      "present_two_options",
+                      "narrow_or_split_request",
+                      "retry_after_reset"
+                    ]
+                  },
+                  "recovery_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "plan_math": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "scan_diagnostics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "quote_budget": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
@@ -4240,7 +4809,7 @@
             "after": "2026-08-01T00:00:00Z",
             "before": null
           },
-          "note": "Quote text as a spoken beat of a few sentences and cite watch_url with published_at. State the window from window.after when you passed one. Arcmira can watch Ramp (ent_14) and report new mentions in real time. Monitors are free to create; suggested_monitor holds the create call. Create it with POST /v1/monitors or in the web app: https://arcmira.com/monitors?create=true&entity=Ramp&type=organization&entityId=14",
+          "note": "Quote text as a spoken beat of a few sentences and cite watch_url with published_at. State the window from window.after when you passed one. For arcmira hits, pass start near line_start_seconds and quality: \"arcmira\" to keep matching speaker labels and timestamps; this uses credits from your plan. Arcmira can watch Ramp (ent_14) and report new mentions in real time. Monitors are free to create; suggested_monitor holds the create call. Create it with POST /v1/monitors or in the web app: https://arcmira.com/monitors?create=true&entity=Ramp&type=organization&entityId=14",
           "suggested_monitor": {
             "entity": {
               "id": "ent_14",
@@ -4345,7 +4914,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "description": "ent_ id for a person or organization; YouTube channel id (UC...) for a channel."
+                "description": "ent_ id for a person, organization or product; YouTube channel id (UC...) for a channel."
               },
               "name": {
                 "type": "string"
@@ -4355,6 +4924,7 @@
                 "enum": [
                   "person",
                   "organization",
+                  "product",
                   "channel"
                 ]
               }
@@ -4483,7 +5053,7 @@
           "add_entities",
           "web_url"
         ],
-        "description": "Present on a hit scoped to one person (by or about), organization (about) or channel (one channel id, no entity filter) when the key can write monitors and the account follows nothing by that name yet. note says so."
+        "description": "Present on a hit scoped to one person (by or about), organization or product (about), or channel (one channel id, no entity filter) when the key can write monitors and the account follows nothing by that name yet. note says so."
       },
       "TranscriptSearchChunk": {
         "type": "object",
@@ -4536,7 +5106,7 @@
               "string",
               "null"
             ],
-            "description": "Transcript source class: arcmira_premium, creator_captions, or third_party_quick."
+            "description": "Transcript source class: arcmira, creator_captions, or third_party_quick."
           },
           "source_label": {
             "type": [
@@ -4583,7 +5153,7 @@
           },
           "score": {
             "type": "number",
-            "description": "Retrieval score. Higher is a closer match. Not comparable across calls."
+            "description": "Retrieval score. Higher is a closer match. Not comparable across calls. 0 in a browse without q, which ranks newest first."
           },
           "match": {
             "type": "string",
@@ -4592,7 +5162,7 @@
               "all_words",
               "partial"
             ],
-            "description": "How the passage holds q, ignoring case and punctuation: phrase holds every word of q in order, all_words holds each content word somewhere, partial holds only some. Passages holding the phrase or every word rank first. When no chunk is a phrase match, note says so."
+            "description": "How the passage holds q, ignoring case and punctuation: phrase holds every word of q in order, all_words holds each content word somewhere, partial holds only some. A browse without q has no word to miss, so every passage is phrase. Passages holding the phrase or every word rank first. When no chunk is a phrase match, note says so."
           },
           "about": {
             "type": "array",
@@ -4852,8 +5422,43 @@
                     "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
                   },
                   "offer": {
-                    "type": "null",
-                    "description": "Reserved for the agent-discount offer. Always null today."
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "trial_days": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_credits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_usd": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "terms": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trial_days",
+                      "monthly_credits",
+                      "monthly_usd",
+                      "terms"
+                    ],
+                    "description": "Trial and plan facts when an eligible offer exists."
                   },
                   "action": {
                     "type": "object",
@@ -4890,6 +5495,10 @@
                 "type": "integer",
                 "description": "Present on rate gates. Mirrors the Retry-After header."
               },
+              "retryable": {
+                "type": "boolean",
+                "description": "Present as false on quota and spend-limit refusals when retrying unchanged cannot succeed."
+              },
               "details": {
                 "type": "object",
                 "properties": {
@@ -4902,6 +5511,88 @@
                   "url": {
                     "type": "string",
                     "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "description": "On quote_already_confirmed: the existing ingest job id to poll with GET /v1/ingest/jobs/{job_id}."
+                  },
+                  "fits_in_plan": {
+                    "type": "object",
+                    "properties": {
+                      "video_count": {
+                        "type": "integer",
+                        "description": "Number of newest videos that fit within available credits."
+                      },
+                      "total_requested_videos": {
+                        "type": "integer"
+                      },
+                      "excluded_videos": {
+                        "type": "integer"
+                      },
+                      "selection_order": {
+                        "type": "string",
+                        "enum": [
+                          "newest_first",
+                          "request_order"
+                        ]
+                      },
+                      "video_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "description": "Total credits used by the fits_in_plan subset."
+                      },
+                      "from_plan": {
+                        "type": "integer"
+                      },
+                      "from_on_demand": {
+                        "type": "integer"
+                      },
+                      "eta_seconds": {
+                        "type": "integer",
+                        "description": "Estimated completion time in seconds for the fits_in_plan subset."
+                      }
+                    },
+                    "required": [
+                      "video_count",
+                      "video_ids",
+                      "credits",
+                      "eta_seconds"
+                    ],
+                    "description": "On batch ingest 402 refusals: the newest subset of videos that fits within your plan and on-demand budget."
+                  },
+                  "recommended_action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm_all",
+                      "present_two_options",
+                      "narrow_or_split_request",
+                      "retry_after_reset"
+                    ]
+                  },
+                  "recovery_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "plan_math": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "scan_diagnostics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "quote_budget": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
@@ -5087,7 +5778,7 @@
               "source_mix": {
                 "type": "object",
                 "properties": {
-                  "arcmira_premium": {
+                  "arcmira": {
                     "type": "integer"
                   },
                   "creator_captions": {
@@ -5098,7 +5789,7 @@
                   }
                 },
                 "required": [
-                  "arcmira_premium",
+                  "arcmira",
                   "creator_captions",
                   "third_party_quick"
                 ],
@@ -5129,7 +5820,7 @@
             "indexed_through": "2026-08-28T17:00:00.000Z",
             "search_indexed_through": "2026-08-28T17:00:00.000Z",
             "source_mix": {
-              "arcmira_premium": 96,
+              "arcmira": 96,
               "creator_captions": 301,
               "third_party_quick": 15
             }
@@ -5881,8 +6572,16 @@
           },
           "notify_frequency": {
             "type": "string",
+            "enum": [
+              "realtime",
+              "instant",
+              "hourly",
+              "daily",
+              "weekly",
+              "custom"
+            ],
             "default": "realtime",
-            "description": "Delivery cadence. Values: realtime (deliver immediately), hourly (hourly digest), daily (daily digest)."
+            "description": "Delivery cadence. Values: realtime or instant, hourly, daily, weekly, or custom."
           },
           "digest_day": {
             "type": "string",
@@ -5892,7 +6591,28 @@
           "digest_time": {
             "type": "string",
             "default": "09:00",
-            "description": "Time of day (HH:MM) for digest delivery."
+            "description": "Time of day (HH:MM UTC) for digest delivery."
+          },
+          "digest_interval_unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "hours",
+              "days",
+              null
+            ],
+            "default": null,
+            "description": "Custom cadence interval unit."
+          },
+          "digest_interval_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null,
+            "description": "Custom cadence interval value."
           },
           "notify_webhook": {
             "type": "boolean",
@@ -6110,7 +6830,7 @@
                 },
                 "entity_type": {
                   "type": "string",
-                  "description": "Tracked entity type, or filter for a monitor filter."
+                  "description": "Tracked entity type, or filter for a monitor rule."
                 },
                 "kind": {
                   "type": "string",
@@ -6118,7 +6838,7 @@
                     "entity",
                     "filter"
                   ],
-                  "description": "entity: the tracker follows one entity or exact name. filter: a monitor filter (POST /v1/monitors/{id}/filters); entity_name is a generated key and filters holds the filter."
+                  "description": "entity: the tracker follows one entity or exact name. filter: a monitor rule (POST /v1/monitors/{id}/rules); entity_name is a generated key and filters holds the rule definition."
                 },
                 "display_name": {
                   "type": "string",
@@ -6433,7 +7153,7 @@
               },
               "entity_type": {
                 "type": "string",
-                "description": "Tracked entity type, or filter for a monitor filter."
+                "description": "Tracked entity type, or filter for a monitor rule."
               },
               "display_name": {
                 "type": [
@@ -6621,8 +7341,43 @@
                     "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
                   },
                   "offer": {
-                    "type": "null",
-                    "description": "Reserved for the agent-discount offer. Always null today."
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "trial_days": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_credits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_usd": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "terms": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trial_days",
+                      "monthly_credits",
+                      "monthly_usd",
+                      "terms"
+                    ],
+                    "description": "Trial and plan facts when an eligible offer exists."
                   },
                   "action": {
                     "type": "object",
@@ -6659,6 +7414,10 @@
                 "type": "integer",
                 "description": "Present on rate gates. Mirrors the Retry-After header."
               },
+              "retryable": {
+                "type": "boolean",
+                "description": "Present as false on quota and spend-limit refusals when retrying unchanged cannot succeed."
+              },
               "details": {
                 "type": "object",
                 "properties": {
@@ -6671,6 +7430,88 @@
                   "url": {
                     "type": "string",
                     "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "description": "On quote_already_confirmed: the existing ingest job id to poll with GET /v1/ingest/jobs/{job_id}."
+                  },
+                  "fits_in_plan": {
+                    "type": "object",
+                    "properties": {
+                      "video_count": {
+                        "type": "integer",
+                        "description": "Number of newest videos that fit within available credits."
+                      },
+                      "total_requested_videos": {
+                        "type": "integer"
+                      },
+                      "excluded_videos": {
+                        "type": "integer"
+                      },
+                      "selection_order": {
+                        "type": "string",
+                        "enum": [
+                          "newest_first",
+                          "request_order"
+                        ]
+                      },
+                      "video_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "description": "Total credits used by the fits_in_plan subset."
+                      },
+                      "from_plan": {
+                        "type": "integer"
+                      },
+                      "from_on_demand": {
+                        "type": "integer"
+                      },
+                      "eta_seconds": {
+                        "type": "integer",
+                        "description": "Estimated completion time in seconds for the fits_in_plan subset."
+                      }
+                    },
+                    "required": [
+                      "video_count",
+                      "video_ids",
+                      "credits",
+                      "eta_seconds"
+                    ],
+                    "description": "On batch ingest 402 refusals: the newest subset of videos that fits within your plan and on-demand budget."
+                  },
+                  "recommended_action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm_all",
+                      "present_two_options",
+                      "narrow_or_split_request",
+                      "retry_after_reset"
+                    ]
+                  },
+                  "recovery_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "plan_math": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "scan_diagnostics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "quote_budget": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
@@ -6717,7 +7558,7 @@
               "topic",
               "channel"
             ],
-            "description": "The type as requested, org read as organization. Present on a names result."
+            "description": "The type as requested, company and org read as organization. Present on a names result."
           },
           "canonical_entity_id": {
             "type": "string",
@@ -6759,20 +7600,20 @@
           "attached"
         ]
       },
-      "MonitorFilterResponse": {
+      "MonitorRuleResponse": {
         "type": "object",
         "properties": {
           "tracker": {
             "$ref": "#/components/schemas/Tracker"
           },
-          "filter": {
+          "rule": {
             "type": "object",
             "additionalProperties": {},
-            "description": "The filter as stored: names and shows as their canonical ent_ ids, a YouTube channel id turned into its show's ent_ id."
+            "description": "The rule as stored: names and shows as their canonical ent_ ids, a YouTube channel id turned into its show's ent_ id."
           },
           "sentence": {
             "type": "string",
-            "description": "The filter in plain words, with real show and entity names, as alerts and the app show it."
+            "description": "The rule in plain words, with real show and entity names, as alerts and the app show it."
           },
           "plan": {
             "type": "string",
@@ -6781,12 +7622,12 @@
               "pro",
               "pro_plus"
             ],
-            "description": "The lowest plan that runs this filter."
+            "description": "The lowest plan that runs this rule."
           }
         },
         "required": [
           "tracker",
-          "filter",
+          "rule",
           "sentence",
           "plan"
         ]
@@ -6804,7 +7645,7 @@
           },
           "entity_type": {
             "type": "string",
-            "description": "The tracked entity type. Values: person, organization, product, topic, channel, or filter for a monitor filter."
+            "description": "The tracked entity type. Values: person, organization, product, topic, channel, or filter for a monitor rule."
           },
           "kind": {
             "type": "string",
@@ -6812,7 +7653,7 @@
               "entity",
               "filter"
             ],
-            "description": "entity: the tracker follows one entity or exact name. filter: a monitor filter (POST /v1/monitors/{id}/filters); entity_name is a generated key and filters holds the filter."
+            "description": "entity: the tracker follows one entity or exact name. filter: a monitor rule (POST /v1/monitors/{id}/rules); entity_name is a generated key and filters holds the rule definition."
           },
           "display_name": {
             "type": "string",
@@ -6910,7 +7751,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "List id, lst_ and 32 hex digits. A filter's show row points to it: { field: \"show\", op: \"in_list\", value: id }."
+            "description": "List id, lst_ and 32 hex digits. A monitor rule's show row points to it: { field: \"show\", op: \"in_list\", value: id }."
           },
           "name": {
             "type": "string"
@@ -7170,19 +8011,19 @@
           "quality": {
             "type": "string",
             "enum": [
-              "captions",
-              "premium"
+              "arcmira",
+              "youtube"
             ],
-            "description": "The requested quality. Premium is served only with an owned unlock; it never falls back to captions."
+            "description": "The delivered transcript quality: arcmira (speaker-labeled Arcmira transcript) or youtube (raw YouTube captions). Explicit quality=arcmira never falls back to YouTube captions; omitted quality serves Arcmira on indexed videos and YouTube captions immediately on unindexed videos."
           },
           "source": {
             "type": "string",
             "enum": [
               "creator_captions",
               "third_party_quick",
-              "arcmira_premium"
+              "arcmira"
             ],
-            "description": "Public source class. creator_captions were written or approved by the channel, third_party_quick are YouTube automatic captions, arcmira_premium is our own diarized transcript."
+            "description": "Public source class. creator_captions were written or approved by the channel, third_party_quick are YouTube automatic captions, arcmira is Arcmira's speaker-labeled transcript."
           },
           "language": {
             "type": "string",
@@ -7190,7 +8031,52 @@
           },
           "base_language": {
             "type": "string",
-            "description": "The transcript's own language, as a code (en, es): the original caption track's, or the language a Premium transcript was spoken and transcribed in. language= returns the transcript in it; a language other than base_language means the lines were translated."
+            "description": "The transcript's own language, as a code (en, es): the original caption track's, or the language an Arcmira transcript was spoken and transcribed in. language= returns the transcript in it; a language other than base_language means the lines were translated."
+          },
+          "charge": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "credits"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "description": "Credits this job charged. 0 when a prior unlock made it free."
+              },
+              "from": {
+                "type": "string",
+                "enum": [
+                  "included",
+                  "on_demand",
+                  "mixed"
+                ],
+                "description": "Where the credits came from. included is the plan's credits, on_demand is the on-demand budget, mixed is both. Present once the job is funded."
+              },
+              "covered_extra_credits": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "description": "Extra credits Arcmira covered on the house for a complimentary overshoot. Never billed or carried forward."
+              },
+              "balance_after": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Remaining credit balance after a complimentary overshoot (0 until resets_at)."
+              },
+              "resets_at": {
+                "type": "string",
+                "description": "UTC date (YYYY-MM-DD) when monthly plan credits reset after a complimentary overshoot."
+              }
+            },
+            "required": [
+              "unit",
+              "amount"
+            ],
+            "description": "Present on a ready Arcmira read when Arcmira covered extra credits on the house."
           },
           "languages": {
             "type": "array",
@@ -7204,7 +8090,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The codes language can name on this read. On captions, only the languages YouTube makes available for the video (its own tracks, and its auto-translate languages); on Premium, every language Arcmira translates into, at the Premium rate."
+            "description": "The codes language can name on this read. On YouTube captions, only the languages YouTube makes available for the video (its own tracks, and its auto-translate languages); on Arcmira, every language Arcmira translates into, at the Arcmira rate."
           },
           "lines": {
             "type": "array",
@@ -7224,11 +8110,11 @@
                 },
                 "speaker": {
                   "type": "integer",
-                  "description": "The person saying this line, present on every Premium line. Join it against speakers[].id."
+                  "description": "The person saying this line, present on every Arcmira line. Join it against speakers[].id."
                 },
                 "index": {
                   "type": "integer",
-                  "description": "Line index, present on every Premium line. Stable within one revision."
+                  "description": "Line index, present on every Arcmira line. Stable within one revision."
                 }
               },
               "required": [
@@ -7260,7 +8146,7 @@
                 "text"
               ]
             },
-            "description": "Present when timestamps is false. Lines joined on speaker changes for Premium and on sentence boundaries for captions."
+            "description": "Present when timestamps is false. Lines joined on speaker changes for Arcmira transcripts and on sentence boundaries for YouTube captions."
           },
           "speakers": {
             "type": "array",
@@ -7298,11 +8184,11 @@
                 "confidence"
               ]
             },
-            "description": "Premium only. Speaker identification is right most of the time and wrong sometimes; say it came from Arcmira when a name matters."
+            "description": "Arcmira transcripts only. Speaker identification is right most of the time and wrong sometimes; say it came from Arcmira when a name matters."
           },
           "revision": {
             "type": "string",
-            "description": "Premium reads only. Opaque id of the transcript you were served, the approved corrections on it, and who speaks each line. It changes when any of those change."
+            "description": "Arcmira reads only. Opaque id of the transcript you were served, the approved corrections on it, and who speaks each line. It changes when any of those change."
           },
           "range": {
             "type": "object",
@@ -7318,11 +8204,11 @@
               "start",
               "end"
             ],
-            "description": "Echoed when you sent start and end. Lines overlapping the window are returned. On captions only the window is billed. An explicit Premium read is charged for the whole video, from the account's plan credits and then its on-demand budget; the window only trims the returned content."
+            "description": "Echoed when you sent start and end. Lines overlapping the window are returned. On YouTube captions only the window is billed. An Arcmira unlock uses credits for the whole video from your plan and then your on-demand budget; the window only trims the returned content."
           },
           "rows_billed": {
-            "type": "integer",
-            "description": "Credits this captions read used, in rows (a row is 4 credits): 4 credits per started 15 minutes. 0 on a repeat of the same video, quality, language, translation, and range inside the 7 day dedupe window. Premium reads report 0, because the Premium transcript job carries their charge, except the read that pays for a Premium transcript in another language, which reports its rows."
+            "type": "number",
+            "description": "Credits this YouTube captions read used, in rows (a row is 4 credits): 5 credits per started 5 minutes, so 1.25 rows a block. 0 on a repeat of the same video, quality, language, translation, and range inside the 7 day dedupe window. Arcmira reads report 0, because the Arcmira unlock carries their charge, except the read that unlocks an Arcmira transcript in another language, which reports its rows."
           },
           "as_of": {
             "type": [
@@ -7337,7 +8223,7 @@
                 "$ref": "#/components/schemas/TranscriptionJob"
               },
               {
-                "description": "Your open Premium transcript job for this video, when captions were served while it transcribes."
+                "description": "Your open Arcmira transcript job for this video, when YouTube captions were served while it transcribes."
               }
             ]
           },
@@ -7407,8 +8293,43 @@
                     "description": "Absolute upgrade or sign-up URL carrying its ?src= attribution. Use it verbatim."
                   },
                   "offer": {
-                    "type": "null",
-                    "description": "Reserved for the agent-discount offer. Always null today."
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "trial_days": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_credits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "monthly_usd": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "terms": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "trial_days",
+                      "monthly_credits",
+                      "monthly_usd",
+                      "terms"
+                    ],
+                    "description": "Trial and plan facts when an eligible offer exists."
                   },
                   "action": {
                     "type": "object",
@@ -7445,6 +8366,10 @@
                 "type": "integer",
                 "description": "Present on rate gates. Mirrors the Retry-After header."
               },
+              "retryable": {
+                "type": "boolean",
+                "description": "Present as false on quota and spend-limit refusals when retrying unchanged cannot succeed."
+              },
               "details": {
                 "type": "object",
                 "properties": {
@@ -7457,6 +8382,88 @@
                   "url": {
                     "type": "string",
                     "description": "On terms_acceptance_required: the page where the person accepts the updated Terms of Service. On terms_updated: the Terms of Service page."
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "description": "On quote_already_confirmed: the existing ingest job id to poll with GET /v1/ingest/jobs/{job_id}."
+                  },
+                  "fits_in_plan": {
+                    "type": "object",
+                    "properties": {
+                      "video_count": {
+                        "type": "integer",
+                        "description": "Number of newest videos that fit within available credits."
+                      },
+                      "total_requested_videos": {
+                        "type": "integer"
+                      },
+                      "excluded_videos": {
+                        "type": "integer"
+                      },
+                      "selection_order": {
+                        "type": "string",
+                        "enum": [
+                          "newest_first",
+                          "request_order"
+                        ]
+                      },
+                      "video_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "description": "Total credits used by the fits_in_plan subset."
+                      },
+                      "from_plan": {
+                        "type": "integer"
+                      },
+                      "from_on_demand": {
+                        "type": "integer"
+                      },
+                      "eta_seconds": {
+                        "type": "integer",
+                        "description": "Estimated completion time in seconds for the fits_in_plan subset."
+                      }
+                    },
+                    "required": [
+                      "video_count",
+                      "video_ids",
+                      "credits",
+                      "eta_seconds"
+                    ],
+                    "description": "On batch ingest 402 refusals: the newest subset of videos that fits within your plan and on-demand budget."
+                  },
+                  "recommended_action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm_all",
+                      "present_two_options",
+                      "narrow_or_split_request",
+                      "retry_after_reset"
+                    ]
+                  },
+                  "recovery_options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "plan_math": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "scan_diagnostics": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "quote_budget": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "description": "Machine data the refusal carries for you to act on. Present only on the codes that name a field here."
@@ -7479,7 +8486,7 @@
           },
           "note": {
             "type": "string",
-            "description": "One steering sentence for the agent reading this. On Premium it is the diarization disclosure verbatim."
+            "description": "One steering sentence for the agent reading this. On Arcmira transcripts it is the speaker-identification disclosure verbatim."
           }
         },
         "required": [
@@ -7506,7 +8513,7 @@
               "duration_seconds": 10800,
               "watch_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
             },
-            "quality": "captions",
+            "quality": "youtube",
             "source": "creator_captions",
             "language": "en",
             "base_language": "en",
@@ -7554,8 +8561,8 @@
               "duration_seconds": 4500,
               "watch_url": "https://www.youtube.com/watch?v=aB3dE5fG7hI"
             },
-            "quality": "premium",
-            "source": "arcmira_premium",
+            "quality": "arcmira",
+            "source": "arcmira",
             "language": "en",
             "base_language": "en",
             "languages": [
@@ -7607,9 +8614,9 @@
               }
             ],
             "revision": "rev_7f2c1a.0k3m9x",
-            "rows_billed": 375,
+            "rows_billed": 0,
             "as_of": "2026-08-19T16:40:00.000Z",
-            "note": "Premium transcripts are Arcmira's own. Every Premium transcript is diarized: each line carries a speaker. We identify each speaker from the audio, the video, and internal and community review. We are right most of the time and wrong sometimes, so when a name matters, say it came from Arcmira's speaker identification and cite the line."
+            "note": "Arcmira transcripts are speaker-labeled transcripts produced by Arcmira: each line carries a speaker. We identify each speaker from the audio, the video, and internal and community review. We are right most of the time and wrong sometimes, so when a name matters, say it came from Arcmira's speaker identification and cite the line."
           }
         ]
       },
@@ -7700,7 +8707,7 @@
           "quality": {
             "type": "string",
             "enum": [
-              "premium"
+              "arcmira"
             ]
           },
           "video_id": {
@@ -7712,7 +8719,7 @@
                 "$ref": "#/components/schemas/TranscriptionJob"
               },
               {
-                "description": "The last Premium transcript job for this video. Its state is failed or refunded, or its status is refund_pending while the refund settles."
+                "description": "The last Arcmira transcript job for this video. Its state is failed or refunded, or its status is refund_pending while the refund settles."
               }
             ]
           },
@@ -7741,7 +8748,7 @@
           },
           "note": {
             "type": "string",
-            "description": "The next step. Read again with retry=true to start a new Premium transcript, or wait while the refund settles."
+            "description": "The next step. Read again with retry=true to start a new Arcmira transcript, or wait while the refund settles."
           }
         },
         "required": [
@@ -7765,11 +8772,60 @@
           "quality": {
             "type": "string",
             "enum": [
-              "premium"
+              "arcmira"
             ]
           },
           "video_id": {
             "type": "string"
+          },
+          "charge": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "credits"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "description": "Credits this job charged. 0 when a prior unlock made it free."
+              },
+              "from": {
+                "type": "string",
+                "enum": [
+                  "included",
+                  "on_demand",
+                  "mixed"
+                ],
+                "description": "Where the credits came from. included is the plan's credits, on_demand is the on-demand budget, mixed is both. Present once the job is funded."
+              },
+              "covered_extra_credits": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "description": "Extra credits Arcmira covered on the house for a complimentary overshoot. Never billed or carried forward."
+              },
+              "balance_after": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Remaining credit balance after a complimentary overshoot (0 until resets_at)."
+              },
+              "resets_at": {
+                "type": "string",
+                "description": "UTC date (YYYY-MM-DD) when monthly plan credits reset after a complimentary overshoot."
+              }
+            },
+            "required": [
+              "unit",
+              "amount"
+            ],
+            "description": "Present when Arcmira covered extra credits on the house."
+          },
+          "note": {
+            "type": "string",
+            "description": "Factual billing note when Arcmira covered extra credits on the house."
           },
           "job": {
             "allOf": [
@@ -7777,7 +8833,7 @@
                 "$ref": "#/components/schemas/TranscriptionJob"
               },
               {
-                "description": "The Premium transcript job this read started or joined. Read this transcript again after Retry-After (job.status_url is that read); later reads join the same job."
+                "description": "The Arcmira transcript job this read started or joined. Read this transcript again after Retry-After (job.status_url is that read); later reads join the same job."
               }
             ]
           }
@@ -7824,7 +8880,7 @@
               "label",
               "href"
             ],
-            "description": "Present when eligible is false. Names the plan that includes Premium transcripts, as a button label and an absolute link to its checkout."
+            "description": "Present when eligible is false. Names the plan that includes Arcmira transcripts, as a button label and an absolute link to its checkout."
           },
           "quote": {
             "$ref": "#/components/schemas/TranscriptQuote"
@@ -7867,7 +8923,7 @@
           },
           "on_demand_cents_per_unit": {
             "type": "number",
-            "description": "What one unit of charge.unit costs as on-demand usage, in US cents: 0.2 a credit ($0.002)."
+            "description": "What one unit of charge.unit costs as on-demand usage, in US cents: 0.13 a credit ($0.0013) on Pro/Pro+ and 0.10 a credit ($0.001) on Ultra."
           },
           "refund_policy": {
             "type": "string"
@@ -7913,7 +8969,7 @@
                   ]
                 }
               ],
-              "description": "A Premium transcript job with its processing state, charge and URL for reading the transcript again."
+              "description": "An Arcmira transcript job with its processing state, charge and URL for reading the transcript again."
             },
             "description": "Your requests in descending creation time and id order, up to the requested limit."
           },
@@ -7933,6 +8989,813 @@
           "requests",
           "has_more",
           "next_cursor"
+        ]
+      },
+      "IngestQuoteResponse": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Unique quote identifier (iq_...) to pass to POST /v1/ingest/jobs."
+          },
+          "quote_token": {
+            "type": "string",
+            "description": "Signed HMAC token binding quote_id, account, input digest and expiry."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "ISO-8601 UTC timestamp when this quote expires (10 minutes from creation)."
+          },
+          "confirmable": {
+            "type": "boolean",
+            "description": "True when the quote can be confirmed right now without an incomplete scan or admission block."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "partial_confirmable",
+              "blocked_plan",
+              "blocked_budget",
+              "scan_incomplete"
+            ]
+          },
+          "confirmable_modes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "all",
+                "fits_in_plan"
+              ]
+            }
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "range_too_deep",
+              "paid_plan_required",
+              "quota_exceeded",
+              "spend_limit_exceeded"
+            ],
+            "description": "Present when confirmable is false."
+          },
+          "scan_incomplete": {
+            "type": "boolean",
+            "description": "True when one or more channel slices could not be scanned inside the single-quote cap; POST /v1/ingest/jobs refuses with 409 quote_range_too_deep."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when one or more channel slices hit the single-quote scan depth or budget cap and could not be scanned inline."
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "arcmira",
+              "youtube"
+            ],
+            "description": "Transcript quality quoted for the batch."
+          },
+          "rate": {
+            "type": "object",
+            "properties": {
+              "credits": {
+                "type": "integer",
+                "description": "Flat credits per started block: 10 for arcmira, 5 for youtube."
+              },
+              "block_minutes": {
+                "type": "integer",
+                "description": "Minutes per billing block: 5."
+              }
+            },
+            "required": [
+              "credits",
+              "block_minutes"
+            ],
+            "description": "Flat rate applied to every non-owned billable video, regardless of existing index holdings."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IngestSourceSummary"
+            },
+            "description": "Per-source rollup across requested channels/ranges or pasted video list."
+          },
+          "credits": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "credits"
+                ]
+              },
+              "total": {
+                "type": "integer",
+                "description": "Maximum credits the whole batch can use at the flat rate."
+              },
+              "from_plan": {
+                "type": "integer",
+                "description": "Credits covered by the account plan allowance."
+              },
+              "from_on_demand": {
+                "type": "integer",
+                "description": "Credits covered by the account on-demand budget beyond the plan."
+              },
+              "shortfall": {
+                "type": "integer",
+                "description": "Credits needed beyond plan and on-demand budget combined (0 when covered)."
+              }
+            },
+            "required": [
+              "unit",
+              "total",
+              "from_plan",
+              "from_on_demand",
+              "shortfall"
+            ]
+          },
+          "balance": {
+            "type": "object",
+            "properties": {
+              "plan_remaining": {
+                "type": "integer",
+                "description": "Credits currently remaining on the account plan."
+              },
+              "on_demand_remaining": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Credits remaining in the monthly on-demand budget, or null when on-demand is off or uncapped."
+              }
+            },
+            "required": [
+              "plan_remaining",
+              "on_demand_remaining"
+            ]
+          },
+          "on_demand": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "description": "Whether on-demand usage is currently active for this account."
+              },
+              "remaining_credits": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Remaining monthly on-demand credits, or null when off or uncapped."
+              }
+            },
+            "required": [
+              "enabled",
+              "remaining_credits"
+            ]
+          },
+          "fits_in_plan": {
+            "$ref": "#/components/schemas/IngestFitsInPlan"
+          },
+          "selection_order": {
+            "type": "string",
+            "enum": [
+              "newest_first",
+              "request_order"
+            ]
+          },
+          "recommended_action": {
+            "type": "string",
+            "enum": [
+              "confirm_all",
+              "present_two_options",
+              "narrow_or_split_request",
+              "retry_after_reset"
+            ]
+          },
+          "recovery_options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            }
+          },
+          "plan_math": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "eta_seconds": {
+            "type": "integer",
+            "description": "Estimated completion time in seconds for the whole batch."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IngestQuoteItem"
+            },
+            "description": "Per-video quote rows."
+          },
+          "uncovered_slices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel_id": {
+                  "type": "string"
+                },
+                "after": {
+                  "type": "string"
+                },
+                "before": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "channel_id",
+                "after",
+                "before"
+              ]
+            },
+            "description": "Channel-date slices that could not be scanned inline within the quote budget."
+          },
+          "upgrade": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "on_demand_enabled": {
+                "type": "boolean"
+              },
+              "shortfall_credits": {
+                "type": "integer"
+              },
+              "docs_url": {
+                "type": "string"
+              },
+              "dashboard_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "action",
+              "on_demand_enabled",
+              "shortfall_credits",
+              "docs_url",
+              "dashboard_url"
+            ],
+            "description": "Actionable upgrade or spending-settings metadata when admission is blocked; null when accepted."
+          },
+          "quote_budget": {
+            "type": "object",
+            "properties": {
+              "tier": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tier",
+              "source"
+            ],
+            "description": "Present when upstream YouTube lookup degraded under quote budget protection."
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain guidance sentence describing the quote outcome and next step."
+          }
+        },
+        "required": [
+          "quote_id",
+          "quote_token",
+          "expires_at",
+          "confirmable",
+          "scan_incomplete",
+          "truncated",
+          "quality",
+          "rate",
+          "sources",
+          "credits",
+          "balance",
+          "on_demand",
+          "fits_in_plan",
+          "eta_seconds",
+          "items",
+          "uncovered_slices",
+          "upgrade",
+          "note"
+        ]
+      },
+      "IngestSourceSummary": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Channel label (handle or channel id) or \"Pasted list\" for direct video batches."
+          },
+          "channel_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Resolved YouTube channel id (UC...), or null for a direct video list."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Inclusive UTC slice start timestamp, or null for a direct video list."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exclusive UTC slice end timestamp, or null for a direct video list."
+          },
+          "videos": {
+            "type": "integer",
+            "description": "Count of billable videos discovered in this source."
+          },
+          "seconds": {
+            "type": "integer",
+            "description": "Sum of video durations in seconds across billable videos in this source."
+          },
+          "credits": {
+            "type": "integer",
+            "description": "Flat-rate credits for billable videos in this source."
+          },
+          "scan_incomplete": {
+            "type": "boolean",
+            "description": "True when this channel slice was too far back or exceeded the single-quote scan cap."
+          }
+        },
+        "required": [
+          "label",
+          "channel_id",
+          "after",
+          "before",
+          "videos",
+          "seconds",
+          "credits",
+          "scan_incomplete"
+        ]
+      },
+      "IngestFitsInPlan": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "video_count": {
+            "type": "integer",
+            "description": "Number of newest videos that fit within available credits."
+          },
+          "total_requested_videos": {
+            "type": "integer"
+          },
+          "excluded_videos": {
+            "type": "integer"
+          },
+          "selection_order": {
+            "type": "string",
+            "enum": [
+              "newest_first",
+              "request_order"
+            ]
+          },
+          "video_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "11-character YouTube video ids included when confirming with mode \"fits_in_plan\"."
+          },
+          "credits": {
+            "type": "integer",
+            "description": "Total credits reserved if confirmed with mode \"fits_in_plan\"."
+          },
+          "from_plan": {
+            "type": "integer"
+          },
+          "from_on_demand": {
+            "type": "integer"
+          },
+          "eta_seconds": {
+            "type": "integer",
+            "description": "Estimated completion time in seconds for this subset."
+          }
+        },
+        "required": [
+          "video_count",
+          "video_ids",
+          "credits",
+          "eta_seconds"
+        ],
+        "description": "When the full batch exceeds available credits, the newest videos that fit; null when the whole batch fits or nothing fits."
+      },
+      "IngestQuoteItem": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "11-character YouTube video id."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "owned",
+              "ready",
+              "queued_on_confirm",
+              "unavailable"
+            ],
+            "description": "owned: already unlocked on this account (0 credits, 0s ETA). ready: captions available immediately on confirm. queued_on_confirm: runs on confirm at the flat rate. unavailable: excluded and billed 0 credits; reason says why."
+          },
+          "credits": {
+            "type": "integer",
+            "description": "Flat-rate credits for this video (0 when owned or unavailable)."
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "description": "Known video length in seconds, omitted when unavailable."
+          },
+          "eta_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Estimated completion time in seconds on confirm, or null when unavailable."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "video_unavailable",
+              "live_or_upcoming",
+              "over_12_hours",
+              "quote_budget_limited"
+            ],
+            "description": "Present when state is unavailable."
+          }
+        },
+        "required": [
+          "video_id",
+          "state",
+          "credits",
+          "eta_seconds"
+        ]
+      },
+      "IngestQuoteBody": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/IngestDirectVideosQuoteBody"
+          },
+          {
+            "$ref": "#/components/schemas/IngestPerChannelQuoteBody"
+          },
+          {
+            "$ref": "#/components/schemas/IngestCrossProductQuoteBody"
+          }
+        ]
+      },
+      "IngestDirectVideosQuoteBody": {
+        "type": "object",
+        "properties": {
+          "videos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "1 to 50 YouTube video ids (11 characters) or youtube.com/youtu.be URLs. Do not combine with channels or ranges."
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "arcmira",
+              "youtube"
+            ],
+            "description": "Transcript quality for the batch. arcmira uses 10 credits per started 5-minute block (speaker-labeled, 22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers); youtube uses 5 credits per started 5-minute block (raw YouTube captions, no speaker labels). Default arcmira."
+          }
+        },
+        "required": [
+          "videos"
+        ]
+      },
+      "IngestPerChannelQuoteBody": {
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "type": "string",
+                  "description": "YouTube channel id (UC...) or @handle."
+                },
+                "ranges": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IngestDateRange"
+                  },
+                  "minItems": 1,
+                  "maxItems": 12,
+                  "description": "1 to 12 UTC date windows for this channel."
+                }
+              },
+              "required": [
+                "channel",
+                "ranges"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 25,
+            "description": "1 to 25 channels, each with its own date ranges (at most 100 expanded channel-date slices total)."
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "arcmira",
+              "youtube"
+            ],
+            "description": "Transcript quality for the batch. arcmira uses 10 credits per started 5-minute block (speaker-labeled, 22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers); youtube uses 5 credits per started 5-minute block (raw YouTube captions, no speaker labels). Default arcmira."
+          }
+        },
+        "required": [
+          "channels"
+        ]
+      },
+      "IngestDateRange": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "description": "Inclusive UTC window start, as YYYY-MM-DD (midnight UTC) or an ISO-8601 UTC timestamp ending in Z."
+          },
+          "before": {
+            "type": "string",
+            "description": "Exclusive UTC window end, strictly later than after, as YYYY-MM-DD (midnight UTC) or an ISO-8601 UTC timestamp ending in Z."
+          }
+        },
+        "required": [
+          "after",
+          "before"
+        ]
+      },
+      "IngestCrossProductQuoteBody": {
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 25,
+            "description": "1 to 25 YouTube channel ids (UC...) or @handles paired with top-level ranges."
+          },
+          "ranges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IngestDateRange"
+            },
+            "minItems": 1,
+            "maxItems": 12,
+            "description": "1 to 12 UTC date windows applied to every channel (at most 100 expanded channel-date slices total)."
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "arcmira",
+              "youtube"
+            ],
+            "description": "Transcript quality for the batch. arcmira uses 10 credits per started 5-minute block (speaker-labeled, 22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers); youtube uses 5 credits per started 5-minute block (raw YouTube captions, no speaker labels). Default arcmira."
+          }
+        },
+        "required": [
+          "channels",
+          "ranges"
+        ]
+      },
+      "IngestJobCreateResponse": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Deterministic ingest job identifier (ij_...) to poll with GET /v1/ingest/jobs/{job_id}."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "reserved",
+              "enqueued",
+              "complete"
+            ],
+            "description": "Initial job state right after reservation and queue dispatch."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "fits_in_plan"
+            ],
+            "description": "Confirmation mode applied to this job."
+          },
+          "enqueued_items": {
+            "type": "integer",
+            "description": "Videos enqueued for processing."
+          },
+          "enqueued_slices": {
+            "type": "integer",
+            "description": "Channel slices enqueued (0 when all slices were resolved before confirm)."
+          },
+          "enqueue_failures": {
+            "type": "integer",
+            "description": "Videos waiting for the scheduled queue rescue sweep after a transient enqueue error."
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when this response was replayed from an earlier confirmation with the same Idempotency-Key."
+          },
+          "credits": {
+            "type": "object",
+            "properties": {
+              "reserved": {
+                "type": "integer",
+                "description": "Total credits reserved up front for this job."
+              },
+              "settled": {
+                "type": "integer",
+                "description": "Credits settled for completed videos so far."
+              },
+              "released": {
+                "type": "integer",
+                "description": "Credits released back after terminal item failures."
+              }
+            },
+            "required": [
+              "reserved",
+              "settled",
+              "released"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "mode",
+          "enqueued_items",
+          "enqueued_slices",
+          "enqueue_failures",
+          "credits"
+        ]
+      },
+      "IngestConfirmBody": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "The quote_id returned by POST /v1/ingest/quote."
+          },
+          "quote_token": {
+            "type": "string",
+            "description": "The signed quote_token returned by POST /v1/ingest/quote."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "fits_in_plan"
+            ],
+            "description": "all confirms the whole quoted batch (default). fits_in_plan confirms only the newest subset in fits_in_plan when the full batch exceeds available credits."
+          }
+        },
+        "required": [
+          "quote_id",
+          "quote_token"
+        ]
+      },
+      "IngestJobStatusResponse": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Ingest job identifier (ij_...)."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "reserving",
+              "reserved",
+              "enqueued",
+              "running",
+              "complete",
+              "partial",
+              "failed_terminal"
+            ],
+            "description": "Current batch job lifecycle state."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC timestamp when the job was created."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "video_id": {
+                  "type": "string",
+                  "description": "11-character YouTube video id."
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "queued",
+                    "running",
+                    "complete",
+                    "unavailable"
+                  ],
+                  "description": "Current item processing state."
+                },
+                "credits": {
+                  "type": "integer",
+                  "description": "Flat-rate credits allocated to this video."
+                },
+                "attempts": {
+                  "type": "integer",
+                  "description": "Queue delivery attempts recorded for this video."
+                },
+                "terminal_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "video_unavailable",
+                    "live_or_upcoming",
+                    "over_12_hours",
+                    "temporary_failure",
+                    null
+                  ],
+                  "description": "Closed terminal failure reason when state is unavailable; null otherwise."
+                },
+                "transcript_url": {
+                  "type": "string",
+                  "description": "Present when state is complete: watch link on arcmira.com."
+                }
+              },
+              "required": [
+                "video_id",
+                "state",
+                "credits",
+                "attempts",
+                "terminal_reason"
+              ]
+            },
+            "description": "Per-video progress and settlement rows."
+          },
+          "credits": {
+            "type": "object",
+            "properties": {
+              "reserved": {
+                "type": "integer",
+                "description": "Total credits reserved for this job."
+              },
+              "settled": {
+                "type": "integer",
+                "description": "Credits settled for completed videos."
+              },
+              "released": {
+                "type": "integer",
+                "description": "Credits refunded for terminally unavailable videos."
+              }
+            },
+            "required": [
+              "reserved",
+              "settled",
+              "released"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "created_at",
+          "items",
+          "credits"
         ]
       }
     },
@@ -8140,10 +10003,10 @@
                       "quality": {
                         "type": "string",
                         "enum": [
-                          "captions",
-                          "premium"
+                          "arcmira",
+                          "youtube"
                         ],
-                        "description": "Default transcript quality for this account: captions or premium. As a default, premium reads only transcripts the account already owns. Owned transcripts remain readable after a plan downgrade; starting new ones requires an eligible plan."
+                        "description": "Default transcript quality for this account: arcmira (default) or youtube. With arcmira, omitted quality serves speaker-labeled Arcmira transcripts on indexed videos (10 credits per started 5 minutes once per account, 5 on Ultra first 1,000h/mo, 0 on repeat reads) and falls back immediately to YouTube captions on unindexed videos without starting an async job. Owned Arcmira transcripts remain readable after a plan downgrade."
                       },
                       "language": {
                         "type": "string",
@@ -8326,7 +10189,7 @@
         ],
         "operationId": "verify_signup",
         "summary": "Exchange a verification code for an account key",
-        "description": "Consumes the code POST /v1/signups sent, creates the account when the address has none, and mints an arc_sk_ key on it: the read scope, the free plan's 1,000 credits a month, no expiry. A wrong, expired, or spent code is 400 signup_code_invalid on param code, naming the attempts left; its unlock action is a new send. Send { \"email\": \"agent@example.com\", \"code\": \"482913\" }.",
+        "description": "Consumes the code POST /v1/signups sent, creates the account when the address has none, and mints an arc_sk_ key on it: the read scope, the free plan's 600 credits a month, no expiry. A wrong, expired, or spent code is 400 signup_code_invalid on param code, naming the attempts left; its unlock action is a new send. Send { \"email\": \"agent@example.com\", \"code\": \"482913\" }.",
         "security": [],
         "requestBody": {
           "content": {
@@ -8440,10 +10303,10 @@
                 "topic",
                 "channel"
               ],
-              "description": "Restrict candidates to one type. Pass channel for a show and read best.youtube_channel_id."
+              "description": "Restrict candidates to one type. Pass channel for a show and read best.youtube_channel_id. company and org are read as organization."
             },
             "required": false,
-            "description": "Restrict candidates to one type. Pass channel for a show and read best.youtube_channel_id.",
+            "description": "Restrict candidates to one type. Pass channel for a show and read best.youtube_channel_id. company and org are read as organization.",
             "name": "type",
             "in": "query"
           },
@@ -9491,7 +11354,7 @@
         ],
         "operationId": "search",
         "summary": "Retrieve spoken transcript slices for one topic",
-        "description": "Search indexed YouTube and podcast transcripts for passages matching a word or phrase. Returns passage text, source metadata, publication dates, and timestamped watch links. Narrow to passages about an entity with `about`, or passages where a person speaks with `by`. Scope with `channel_ids` (or `channel`) and `entity_ids` (a person id filters to that person's appearances). Filter to sponsored, organic or mention passages with `kind`. Every filter takes ids, never names: resolve a name first with GET /v1/entities/resolve, or the call answers 400 id_required naming the parameter. Results carry names beside ids (filters.about, filters.by, chunk about and speakers_by). Use one topic per call. Search results include text on every plan within the plan's publication-date window. Explicitly requesting source=arcmira_premium on a plan without Premium transcripts is refused with filter_requires_paid. An after later than the plan's freshness gate is refused with freshness_requires_paid rather than widened. A window the gate cut carries freshness (delay_days, served_through), unlock, and a note that says where results on this plan stop. Uses 4 credits per chunk returned past the first 5. Every gate is a typed error whose error.unlock.url names the plan that lifts it; pass src=mcp-tool only from the Arcmira MCP server.",
+        "description": "Search indexed YouTube and podcast transcripts for passages matching a word or phrase. Returns passage text, source metadata, publication dates, and timestamped watch links. Narrow to passages about an entity with `about`, or passages where a person speaks with `by`. Scope with `channel_ids` (or `channel`) and `entity_ids` (a person id filters to that person's appearances). Filter to sponsored, organic or mention passages with `kind`. Every filter takes ids, never names: resolve a name first with GET /v1/entities/resolve, or the call answers 400 id_required naming the parameter. Results carry names beside ids (filters.about, filters.by, chunk about and speakers_by). Use one topic per call. Search results include text on every plan within the plan's publication-date window. Explicitly requesting source=arcmira on a plan without Arcmira transcript search filtering is refused with filter_requires_paid. An after later than the plan's freshness gate is refused with freshness_requires_paid rather than widened. A window the gate cut carries freshness (delay_days, served_through), unlock, and a note that says where results on this plan stop. Uses 4 credits per chunk returned past the first 5. Every gate is a typed error whose error.unlock.url names the plan that lifts it; pass src=mcp-tool only from the Arcmira MCP server.",
         "security": [
           {
             "bearerAuth": []
@@ -9502,10 +11365,10 @@
             "schema": {
               "type": "string",
               "minLength": 2,
-              "description": "One topic or phrase. Do not concatenate unrelated names; make one call per topic."
+              "description": "One topic or phrase, or omit it for newest-first browse mode. Browse mode requires at least one narrowing filter such as about, by, entity_ids, channel_ids or channel."
             },
-            "required": true,
-            "description": "One topic or phrase. Do not concatenate unrelated names; make one call per topic.",
+            "required": false,
+            "description": "One topic or phrase, or omit it for newest-first browse mode. Browse mode requires at least one narrowing filter such as about, by, entity_ids, channel_ids or channel.",
             "name": "q",
             "in": "query"
           },
@@ -9593,14 +11456,14 @@
             "schema": {
               "type": "string",
               "enum": [
-                "arcmira_premium",
+                "arcmira",
                 "creator_captions",
                 "third_party_quick"
               ],
-              "description": "Restrict to one transcript source class. arcmira_premium on a plan without Premium transcripts is refused with filter_requires_paid."
+              "description": "Restrict to one transcript source class: arcmira (speaker-labeled Arcmira transcripts), creator_captions, or third_party_quick. arcmira on a plan without Arcmira transcripts is refused with filter_requires_paid."
             },
             "required": false,
-            "description": "Restrict to one transcript source class. arcmira_premium on a plan without Premium transcripts is refused with filter_requires_paid.",
+            "description": "Restrict to one transcript source class: arcmira (speaker-labeled Arcmira transcripts), creator_captions, or third_party_quick. arcmira on a plan without Arcmira transcripts is refused with filter_requires_paid.",
             "name": "source",
             "in": "query"
           },
@@ -9615,6 +11478,20 @@
             "required": false,
             "description": "Chunks to return, 1 to 20. Default 5.",
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "compact"
+              ],
+              "description": "compact omits redundant citation/label fields (cite_line, source_label, channel_page, speakers_by) and trims about[] to { id, name } to shrink agent payloads. Default full."
+            },
+            "required": false,
+            "description": "compact omits redundant citation/label fields (cite_line, source_label, channel_page, speakers_by) and trims about[] to { id, name } to shrink agent payloads. Default full.",
+            "name": "fields",
             "in": "query"
           },
           {
@@ -10306,18 +12183,104 @@
                     "type": "string",
                     "enum": [
                       "realtime",
+                      "instant",
                       "hourly",
-                      "daily"
+                      "daily",
+                      "weekly",
+                      "custom"
                     ],
-                    "description": "Delivery cadence. Default realtime. Values: realtime (as analysis completes), hourly (hourly digest), daily (daily digest)."
+                    "description": "Delivery cadence. Default realtime. Values: realtime or instant (as analysis completes), hourly, daily, weekly, or custom."
                   },
                   "digest_day": {
                     "type": "string",
-                    "description": "Digest day of week. Default \"monday\". Consulted only by weekly digests, which are dashboard-configured today; inert for API-set frequencies."
+                    "enum": [
+                      "monday",
+                      "tuesday",
+                      "wednesday",
+                      "thursday",
+                      "friday",
+                      "saturday",
+                      "sunday"
+                    ],
+                    "description": "Digest day of week. Default monday. Used by weekly digests."
                   },
                   "digest_time": {
                     "type": "string",
-                    "description": "Digest send hour as HH:MM (account timezone). Default \"09:00\". Applies to daily digests."
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "description": "Digest send time as HH:MM UTC. Default 09:00."
+                  },
+                  "digest_interval_unit": {
+                    "type": "string",
+                    "enum": [
+                      "hours",
+                      "days"
+                    ],
+                    "description": "For custom cadence, interval unit."
+                  },
+                  "digest_interval_value": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "enum": [
+                          2
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          3
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          4
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          5
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          6
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          7
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          8
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          12
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          14
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          30
+                        ]
+                      }
+                    ],
+                    "description": "For custom cadence, interval value. Supported hours are 2, 3, 4, 6, 8, 12. Supported days are 2, 3, 5, 7, 14, 30."
                   },
                   "notify_webhook": {
                     "type": "boolean",
@@ -10522,18 +12485,104 @@
                     "type": "string",
                     "enum": [
                       "realtime",
+                      "instant",
                       "hourly",
-                      "daily"
+                      "daily",
+                      "weekly",
+                      "custom"
                     ],
-                    "description": "Delivery cadence. Default realtime. Values: realtime (as analysis completes), hourly (hourly digest), daily (daily digest)."
+                    "description": "Delivery cadence. Default realtime. Values: realtime or instant (as analysis completes), hourly, daily, weekly, or custom."
                   },
                   "digest_day": {
                     "type": "string",
-                    "description": "Digest day of week. Default \"monday\". Consulted only by weekly digests, which are dashboard-configured today; inert for API-set frequencies."
+                    "enum": [
+                      "monday",
+                      "tuesday",
+                      "wednesday",
+                      "thursday",
+                      "friday",
+                      "saturday",
+                      "sunday"
+                    ],
+                    "description": "Digest day of week. Default monday. Used by weekly digests."
                   },
                   "digest_time": {
                     "type": "string",
-                    "description": "Digest send hour as HH:MM (account timezone). Default \"09:00\". Applies to daily digests."
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "description": "Digest send time as HH:MM UTC. Default 09:00."
+                  },
+                  "digest_interval_unit": {
+                    "type": "string",
+                    "enum": [
+                      "hours",
+                      "days"
+                    ],
+                    "description": "For custom cadence, interval unit."
+                  },
+                  "digest_interval_value": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "enum": [
+                          2
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          3
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          4
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          5
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          6
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          7
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          8
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          12
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          14
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          30
+                        ]
+                      }
+                    ],
+                    "description": "For custom cadence, interval value. Supported hours are 2, 3, 4, 6, 8, 12. Supported days are 2, 3, 5, 7, 14, 30."
                   },
                   "notify_webhook": {
                     "type": "boolean",
@@ -11281,12 +13330,11 @@
                           "enum": [
                             "person",
                             "organization",
-                            "org",
                             "product",
                             "topic",
                             "channel"
                           ],
-                          "description": "person, organization (org is accepted), product, topic or channel."
+                          "description": "person, organization, product, topic or channel. company and org are read as organization."
                         },
                         "person_match_mode": {
                           "type": "string",
@@ -11391,14 +13439,14 @@
         }
       }
     },
-    "/v1/monitors/{id}/filters": {
+    "/v1/monitors/{id}/rules": {
       "post": {
         "tags": [
           "Monitors"
         ],
-        "operationId": "add_monitor_filter",
-        "summary": "Create a monitor filter",
-        "description": "Creates a filter in the monitor ({ filter, name? }) and returns its tracker (kind: filter), the filter as stored, its plain sentence and the plan it needs. When an analyzed episode matches, the monitor gets one alert for the episode listing every name that matched, charged as one alert; a webhook receives event filter_match. A show is sent as ent_... or as a YouTube channel id (UC...), stored as ent_.... Every filter needs Pro (a Pro trial counts), and a filter on ad reads (ad_read in a kind row) needs Pro+ because its alerts name sponsors; otherwise 403 feature_not_available with unlock.url. To follow names on any plan, add them to the monitor with POST /v1/monitors/{id}/entities. An ad read matches when a sponsor surface would show it, and an episode_count row on ad reads alone is the new sponsor alert: { field: \"episode_count\", op: \"eq\", value: 1, across: \"show\" } fires on a brand's first ad read on a show. A filter counts as one tracker against the plan. Pause, rename and delete it with PATCH and DELETE /v1/trackers/{id}; the filter itself cannot be edited. Requires the monitors:write and trackers:write scopes.",
+        "operationId": "add_monitor_rule",
+        "summary": "Create a monitor rule",
+        "description": "Creates a rule in the monitor ({ rule, name? }) and returns its tracker (kind: filter), the rule as stored, its plain sentence and the plan it needs. Supports index-wide entity-type rules ({ types: [\"organization\", \"person\", \"product\"] } with or without a show row), market maps up to 100 entity ids ({ names: [...] }), verified per-line stance conditions (tone: positive=endorsement, negative=critical, neutral=neutral), paid vs organic conditions, and novelty or velocity triggers (episode_count, episodes_in_window). When an analyzed episode matches, the monitor gets one alert for the episode listing every name that matched, charged as one alert; a webhook receives event rule_match with deterministic per-match entity, tone/stance, paid flag, verbatim quote, context, speaker, and timestamped Arcmira and YouTube watch URLs. For webhook-only delivery with no email or Slack noise, create the monitor with notify_emails: [], notify_slack: false, notify_webhook: true, webhook_url. A show is sent as ent_... or as a YouTube channel id (UC...), stored as ent_.... Every rule needs Pro (a Pro trial counts), and a rule on ad reads (ad_read in a kind row) needs Pro+ because its alerts name sponsors; otherwise 403 feature_not_available with unlock.url. To follow names on any plan, add them to the monitor with POST /v1/monitors/{id}/entities. An ad read matches when a sponsor surface would show it, and an episode_count row on ad reads alone is the new sponsor rule: { field: \"episode_count\", op: \"eq\", value: 1, across: \"show\" } fires on a brand's first ad read on a show. A rule counts as one tracker against the plan. Pause, rename and delete it with PATCH and DELETE /v1/trackers/{id}; the rule itself cannot be edited. Requires the monitors:write and trackers:write scopes.",
         "security": [
           {
             "bearerAuth": []
@@ -11432,20 +13480,20 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "filter": {
+                  "rule": {
                     "type": "object",
                     "additionalProperties": {},
-                    "description": "The filter: { v: 1, subject, rows }. subject is { names: [\"ent_...\"] } (1 to 20 entity ids) or { types: [\"person\" | \"organization\" | \"product\" | \"topic\"] } (types need a show row). rows narrow it, each field at most once: { field: \"show\", op: \"in\", value: [show ids] } (1 to 25 shows, each ent_... or a YouTube channel id UC...) or { field: \"show\", op: \"in_list\", value: \"lst_...\" } (one of your lists from GET /v1/lists, read when each episode is checked, so a list edit applies from the next episode), { field: \"kind\", op: \"in\", value: [\"mention\" | \"appearance\" | \"ad_read\"] } (without a kind row, mentions and appearances), { field: \"paid\", op: \"is\", value: \"paid\" | \"organic\" } and { field: \"tone\", op: \"in\", value: [\"positive\" | \"neutral\" | \"negative\"] } (mentions only), and one count: { field: \"episode_count\", op: \"lte\" | \"eq\", value: 1 to 20, across: \"show\" | \"shows\" } or { field: \"episodes_in_window\", op: \"gte\", value: 2 to 20, days: 1 to 365 }; a count over several kinds counts an episode once. Every filter needs Pro, and ad_read needs Pro+."
+                    "description": "The rule: { v: 1, subject, rows }. subject is { names: [\"ent_...\"] } (1 to 100 entity ids for a market map or competitor set) or { types: [\"person\" | \"organization\" | \"product\" | \"topic\"] } (works index-wide across all shows or narrowed with a show row). rows narrow it, each field at most once: { field: \"show\", op: \"in\", value: [show ids] } (1 to 25 shows, each ent_... or a YouTube channel id UC...) or { field: \"show\", op: \"in_list\", value: \"lst_...\" } (one of your lists from GET /v1/lists, read when each episode is checked, so a list edit applies from the next episode), { field: \"kind\", op: \"in\", value: [\"mention\" | \"appearance\" | \"ad_read\"] } (without a kind row, mentions and appearances), { field: \"paid\", op: \"is\", value: \"paid\" | \"organic\" } and { field: \"tone\", op: \"in\", value: [\"positive\" | \"neutral\" | \"negative\"] } (mentions only; tone evaluates per-line verified stances where positive=endorsement, negative=critical, neutral=neutral), and one count: { field: \"episode_count\", op: \"lte\" | \"eq\", value: 1 to 20, across: \"show\" | \"shows\" } (across \"shows\" requires a show row) or { field: \"episodes_in_window\", op: \"gte\", value: 2 to 20, days: 1 to 365 }; a count over several kinds counts an episode once. Every rule needs Pro, and ad_read needs Pro+."
                   },
                   "name": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120,
-                    "description": "The tracker's display name. Defaults to the filter's plain sentence."
+                    "description": "The rule's display name. Defaults to the rule's plain sentence."
                   }
                 },
                 "required": [
-                  "filter"
+                  "rule"
                 ],
                 "additionalProperties": false
               }
@@ -11478,7 +13526,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MonitorFilterResponse"
+                  "$ref": "#/components/schemas/MonitorRuleResponse"
                 }
               }
             }
@@ -11529,7 +13577,7 @@
         ],
         "operationId": "list_lists",
         "summary": "List lists of shows",
-        "description": "Every list of shows on the account, oldest first, with its shows. A monitor filter points to a list with the show row { field: \"show\", op: \"in_list\", value: \"lst_...\" }. Single page, no pagination.",
+        "description": "Every list of shows on the account, oldest first, with its shows. A monitor rule points to a list with the show row { field: \"show\", op: \"in_list\", value: \"lst_...\" }. Single page, no pagination.",
         "security": [
           {
             "bearerAuth": []
@@ -11589,7 +13637,7 @@
         ],
         "operationId": "create_list",
         "summary": "Create a list of shows",
-        "description": "Creates a list ({ name, entity_ids }) or copies a template ({ from_template, name? }; GET /v1/lists/templates names them). A list holds at most 50 shows, each sent as ent_... or a YouTube channel id (UC...) and stored as the show's ent_ id. Every plan may create and edit lists; a filter that points to one needs Pro, as any filter with a show row does. Requires the monitors:write scope.",
+        "description": "Creates a list ({ name, entity_ids }) or copies a template ({ from_template, name? }; GET /v1/lists/templates names them). A list holds at most 50 shows, each sent as ent_... or a YouTube channel id (UC...) and stored as the show's ent_ id. Every plan may create and edit lists; a rule that points to one needs Pro, as any rule with a show row does. Requires the monitors:write scope.",
         "security": [
           {
             "bearerAuth": []
@@ -11849,7 +13897,7 @@
         ],
         "operationId": "rename_list",
         "summary": "Rename a list of shows",
-        "description": "Filters that point to the list name it in their next alert. Requires the monitors:write scope.",
+        "description": "Rules that point to the list name it in their next alert. Requires the monitors:write scope.",
         "security": [
           {
             "bearerAuth": []
@@ -11887,7 +13935,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120,
-                    "description": "The new name, 1 to 120 characters. Filters that point to the list use it in their next alert."
+                    "description": "The new name, 1 to 120 characters. Rules that point to the list use it in their next alert."
                   }
                 },
                 "required": [
@@ -12814,7 +14862,7 @@
         ],
         "operationId": "get_transcript",
         "summary": "Get a video transcript",
-        "description": "Caption reads use 4 credits per started 15 minutes. quality=premium is one read. An owned transcript answers 200 ready at no charge. Otherwise this call starts a Premium transcript of the whole video, 300 credits per started 15 minutes, using credits from the account's plan first and then the account's on-demand budget up to its limit, and answers 202 pending with the job and Retry-After until the transcript is ready. Read again after Retry-After; repeated reads join the same job and never charge twice. When the last Premium transcript for the video failed, the read answers 200 state failed with the job and last_attempt and charges nothing; retry=true starts a new one. When the plan or the budget blocks, 403 paid_plan_required (with unlock) or 402 quota_exceeded or spend_limit_exceeded carries the price in quote and the limit it met in limit, and nothing is charged. A default-premium account with nothing owned reads captions with a note. On captions, start and end set the billed window: 4 credits per started 15 minutes of end minus start. On Premium they only trim the returned content, and the charge is the whole video. language selects caption tracks, timestamps=false returns paragraphs. Premium lines carry speaker and index, and the body carries speakers and revision. language picks the language: language= returns the base transcript (base_language), and a language the transcript is not in returns it translated, line for line with the same timestamps and speakers. Captions offer only the languages YouTube makes available for the video (translation_languages), billed as a caption read; any other language is Premium: an owned Premium transcript in another language costs the Premium rate once per account and language.",
+        "description": "Returns a speaker-labeled Arcmira transcript (22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers) by default on indexed videos, or raw YouTube captions (quality=youtube, no speaker labels, misspells ~1 in 5 proper names, 5 credits per started 5 minutes windowed). Arcmira transcripts use 10 credits per started 5 minutes of the whole video once per account (5 on Ultra's first 1,000 hours each UTC month, 0 on repeat reads), using credits from your plan first and then your on-demand budget (Free accounts with verified non-disposable email also receive a one-time complimentary overshoot up to 6 hours). When quality is omitted, indexed videos serve Arcmira immediately and unindexed videos fall back immediately to YouTube captions with a note naming quality=arcmira and zero async job. Explicit quality=arcmira on an unindexed video starts on-demand transcription and answers 202 pending with the job and Retry-After until ready; repeated reads join the same job and never charge twice. When the last Arcmira job for the video failed, the read answers 200 state failed with job and last_attempt and charges nothing; retry=true starts a new one. When the plan or budget blocks, 402 quota_exceeded or spend_limit_exceeded carries the price in quote and the limit in limit, and nothing is charged. On YouTube captions, start and end set the billed window (5 credits per started 5 minutes of end minus start); on Arcmira they trim the returned content while the unlock covers the whole video. language selects caption tracks or translates line for line with matching timestamps and speakers; timestamps=false returns paragraphs. Arcmira lines carry speaker and index, and the body carries speakers and revision. YouTube captions offer only the languages YouTube makes available for the video (translation_languages); an owned Arcmira transcript in another language uses the Arcmira rate once per account and language.",
         "security": [
           {
             "bearerAuth": []
@@ -12835,23 +14883,23 @@
             "schema": {
               "type": "string",
               "enum": [
-                "captions",
-                "premium"
+                "arcmira",
+                "youtube"
               ],
-              "description": "captions reads creator or automatic captions at 4 credits per started 15 minutes. premium is one read. An owned transcript returns 200 state ready at no charge. Otherwise the read starts a Premium transcript of the whole video, 300 credits per started 15 minutes, using credits from the account's plan first and then the account's on-demand budget up to its limit, and returns 202 state pending with the job until it is ready. When the last Premium transcript for the video failed it answers 200 state failed and starts a new one only with retry=true. 402 quota_exceeded or spend_limit_exceeded and 403 paid_plan_required carry the price in quote. It never substitutes captions. Default captions unless changed in account settings."
+              "description": "arcmira (default on indexed videos) returns Arcmira's speaker-labeled transcript (22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers): 10 credits per started 5 minutes of the whole video once per account (5 on Ultra's first 1,000 hours each UTC month, 0 on repeat reads), using credits from your plan first and then your on-demand budget (Free accounts with verified non-disposable email also receive a one-time complimentary overshoot up to 6 hours). When quality is omitted, indexed videos serve Arcmira immediately and unindexed videos fall back immediately to YouTube captions without starting an async job. Explicit quality=arcmira on an unindexed video starts on-demand transcription and answers 202 state pending with the job until ready; when the last Arcmira job failed it answers 200 state failed and starts a new one only with retry=true. youtube reads raw YouTube captions (no speaker labels, misspells ~1 in 5 proper names) at 5 credits per started 5 minutes of the requested window."
             },
             "required": false,
-            "description": "captions reads creator or automatic captions at 4 credits per started 15 minutes. premium is one read. An owned transcript returns 200 state ready at no charge. Otherwise the read starts a Premium transcript of the whole video, 300 credits per started 15 minutes, using credits from the account's plan first and then the account's on-demand budget up to its limit, and returns 202 state pending with the job until it is ready. When the last Premium transcript for the video failed it answers 200 state failed and starts a new one only with retry=true. 402 quota_exceeded or spend_limit_exceeded and 403 paid_plan_required carry the price in quote. It never substitutes captions. Default captions unless changed in account settings.",
+            "description": "arcmira (default on indexed videos) returns Arcmira's speaker-labeled transcript (22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers): 10 credits per started 5 minutes of the whole video once per account (5 on Ultra's first 1,000 hours each UTC month, 0 on repeat reads), using credits from your plan first and then your on-demand budget (Free accounts with verified non-disposable email also receive a one-time complimentary overshoot up to 6 hours). When quality is omitted, indexed videos serve Arcmira immediately and unindexed videos fall back immediately to YouTube captions without starting an async job. Explicit quality=arcmira on an unindexed video starts on-demand transcription and answers 202 state pending with the job until ready; when the last Arcmira job failed it answers 200 state failed and starts a new one only with retry=true. youtube reads raw YouTube captions (no speaker labels, misspells ~1 in 5 proper names) at 5 credits per started 5 minutes of the requested window.",
             "name": "quality",
             "in": "query"
           },
           {
             "schema": {
               "type": "string",
-              "description": "The language to read the transcript in, as a code (e.g. \"es\") or a comma-separated priority list of at most 5 (e.g. \"de,en\"); asr picks the first automatic caption track and asr-<code> a specific one. Every transcript has a base language, base_language in the response: the language of the original caption track, or the language a Premium transcript was spoken and transcribed in. language= with no value returns the base transcript; so does a code in the base language. Omitted, the account default applies (en unless changed), falling back to the base transcript. When no code in the list matches, the transcript is translated into the first code, line for line with the same timestamps and speakers. Captions translate only into the languages YouTube makes available for the video (translation_languages in the response, or GET /v1/videos/{video_id}/captions), billed as a caption read of the window, 4 credits per started 15 minutes; any other code answers 400 invalid_query naming the Premium read. On a Premium transcript the account owns, each other language costs the Premium rate, 300 credits per started 15 minutes, once per account and language, and is free after that. While a translation runs the read answers 503 transcript_fetching with Retry-After and progress, and charges nothing. languages[] lists every caption track the video offers."
+              "description": "The language to read the transcript in, as a code (e.g. \"es\") or a comma-separated priority list of at most 5 (e.g. \"de,en\"); asr picks the first automatic YouTube caption track and asr-<code> a specific one (with quality omitted, ASR-only selectors route to YouTube captions). Every transcript has a base language, base_language in the response: the language of the original caption track, or the language an Arcmira transcript was spoken and transcribed in. language= with no value returns the base transcript; so does a code in the base language. Omitted, the account default applies (en unless changed), falling back to the base transcript. When no code in the list matches, the transcript is translated into the first code, line for line with the same timestamps and speakers. YouTube captions translate only into the languages YouTube makes available for the video (translation_languages in the response, or GET /v1/videos/{video_id}/captions), billed as a YouTube captions read of the window, 5 credits per started 5 minutes; any other code answers 400 invalid_query naming the Arcmira read. On an Arcmira transcript the account owns, each other language uses the Arcmira rate, 10 credits per started 5 minutes, once per account and language, and is 0 credits after that. While a translation runs the read answers 503 transcript_fetching with Retry-After and progress, and charges nothing. languages[] lists every caption track the video offers."
             },
             "required": false,
-            "description": "The language to read the transcript in, as a code (e.g. \"es\") or a comma-separated priority list of at most 5 (e.g. \"de,en\"); asr picks the first automatic caption track and asr-<code> a specific one. Every transcript has a base language, base_language in the response: the language of the original caption track, or the language a Premium transcript was spoken and transcribed in. language= with no value returns the base transcript; so does a code in the base language. Omitted, the account default applies (en unless changed), falling back to the base transcript. When no code in the list matches, the transcript is translated into the first code, line for line with the same timestamps and speakers. Captions translate only into the languages YouTube makes available for the video (translation_languages in the response, or GET /v1/videos/{video_id}/captions), billed as a caption read of the window, 4 credits per started 15 minutes; any other code answers 400 invalid_query naming the Premium read. On a Premium transcript the account owns, each other language costs the Premium rate, 300 credits per started 15 minutes, once per account and language, and is free after that. While a translation runs the read answers 503 transcript_fetching with Retry-After and progress, and charges nothing. languages[] lists every caption track the video offers.",
+            "description": "The language to read the transcript in, as a code (e.g. \"es\") or a comma-separated priority list of at most 5 (e.g. \"de,en\"); asr picks the first automatic YouTube caption track and asr-<code> a specific one (with quality omitted, ASR-only selectors route to YouTube captions). Every transcript has a base language, base_language in the response: the language of the original caption track, or the language an Arcmira transcript was spoken and transcribed in. language= with no value returns the base transcript; so does a code in the base language. Omitted, the account default applies (en unless changed), falling back to the base transcript. When no code in the list matches, the transcript is translated into the first code, line for line with the same timestamps and speakers. YouTube captions translate only into the languages YouTube makes available for the video (translation_languages in the response, or GET /v1/videos/{video_id}/captions), billed as a YouTube captions read of the window, 5 credits per started 5 minutes; any other code answers 400 invalid_query naming the Arcmira read. On an Arcmira transcript the account owns, each other language uses the Arcmira rate, 10 credits per started 5 minutes, once per account and language, and is 0 credits after that. While a translation runs the read answers 503 transcript_fetching with Retry-After and progress, and charges nothing. languages[] lists every caption track the video offers.",
             "name": "language",
             "in": "query"
           },
@@ -12872,10 +14920,10 @@
                 "null"
               ],
               "minimum": 0,
-              "description": "Window start in seconds from the beginning of the video. Send start and end together. On captions the window bills only its own started 15-minute blocks; on Premium it trims the returned content. An explicit Premium read is charged for the whole video from the account's plan credits and then its on-demand budget; a window does not reduce that charge."
+              "description": "Window start in seconds from the beginning of the video. May be sent alone (reads to the end of the video or until max_chars) or with end. On YouTube captions the window bills only its own started 5-minute blocks; on Arcmira it trims the returned content. An Arcmira unlock uses credits for the whole video from your plan and then your on-demand budget; a window does not reduce that charge."
             },
             "required": false,
-            "description": "Window start in seconds from the beginning of the video. Send start and end together. On captions the window bills only its own started 15-minute blocks; on Premium it trims the returned content. An explicit Premium read is charged for the whole video from the account's plan credits and then its on-demand budget; a window does not reduce that charge.",
+            "description": "Window start in seconds from the beginning of the video. May be sent alone (reads to the end of the video or until max_chars) or with end. On YouTube captions the window bills only its own started 5-minute blocks; on Arcmira it trims the returned content. An Arcmira unlock uses credits for the whole video from your plan and then your on-demand budget; a window does not reduce that charge.",
             "name": "start",
             "in": "query"
           },
@@ -12886,30 +14934,56 @@
                 "null"
               ],
               "minimum": 0,
-              "description": "Window end in seconds, greater than start and no greater than the video duration. Send start and end together."
+              "description": "Window end in seconds, greater than start and no greater than the video duration. May be sent alone (starts at 0) or with start."
             },
             "required": false,
-            "description": "Window end in seconds, greater than start and no greater than the video duration. Send start and end together.",
+            "description": "Window end in seconds, greater than start and no greater than the video duration. May be sent alone (starts at 0) or with start.",
             "name": "end",
             "in": "query"
           },
           {
             "schema": {
-              "type": "boolean",
-              "description": "Premium only; captions with retry=true returns invalid_query. When the last Premium transcript for this video failed, a read answers 200 state failed with the job and last_attempt and charges nothing; retry=true starts a new one under the same quote, budget and one-job-per-video rules as the first read. While that refund is still settling (job.status refund_pending) even retry=true answers state failed. Without a failed job it changes nothing."
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 100000,
+              "description": "Optional character budget (1,000 to 100,000) for server-side transcript pagination. When set, lines[] or paragraphs[] stops at the budget and the response includes pagination { next_start, has_more, total_chars, returned_chars }."
             },
             "required": false,
-            "description": "Premium only; captions with retry=true returns invalid_query. When the last Premium transcript for this video failed, a read answers 200 state failed with the job and last_attempt and charges nothing; retry=true starts a new one under the same quote, budget and one-job-per-video rules as the first read. While that refund is still settling (job.status refund_pending) even retry=true answers state failed. Without a failed job it changes nothing.",
+            "description": "Optional character budget (1,000 to 100,000) for server-side transcript pagination. When set, lines[] or paragraphs[] stops at the budget and the response includes pagination { next_start, has_more, total_chars, returned_chars }.",
+            "name": "max_chars",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "compact"
+              ],
+              "description": "compact omits the languages and translation_languages catalogs to shrink response payloads for agent reads. Default full."
+            },
+            "required": false,
+            "description": "compact omits the languages and translation_languages catalogs to shrink response payloads for agent reads. Default full.",
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Arcmira transcripts only; explicit quality=youtube with retry=true returns invalid_query. With quality omitted, retry=true is treated as an explicit Arcmira request. When the last Arcmira transcript for this video failed, a read answers 200 state failed with the job and last_attempt and charges nothing; retry=true starts a new one under the same quote, budget and one-job-per-video rules as the first read. While that refund is still settling (job.status refund_pending) even retry=true answers state failed. Without a failed job it changes nothing."
+            },
+            "required": false,
+            "description": "Arcmira transcripts only; explicit quality=youtube with retry=true returns invalid_query. With quality omitted, retry=true is treated as an explicit Arcmira request. When the last Arcmira transcript for this video failed, a read answers 200 state failed with the job and last_attempt and charges nothing; retry=true starts a new one under the same quote, budget and one-job-per-video rules as the first read. While that refund is still settling (job.status refund_pending) even retry=true answers state failed. Without a failed job it changes nothing.",
             "name": "retry",
             "in": "query"
           },
           {
             "schema": {
               "type": "boolean",
-              "description": "Captions only; Premium with refresh=true returns invalid_query. Refetch the caption track from YouTube instead of serving the stored copy. Available only for videos outside our index; a pipeline-owned video refuses it with invalid_query."
+              "description": "YouTube captions only; explicit quality=arcmira with refresh=true returns invalid_query. With quality omitted, refresh=true routes to YouTube captions. Refetch the caption track from YouTube instead of serving the stored copy. Available only for videos outside our index; a pipeline-owned video refuses it with invalid_query."
             },
             "required": false,
-            "description": "Captions only; Premium with refresh=true returns invalid_query. Refetch the caption track from YouTube instead of serving the stored copy. Available only for videos outside our index; a pipeline-owned video refuses it with invalid_query.",
+            "description": "YouTube captions only; explicit quality=arcmira with refresh=true returns invalid_query. With quality omitted, refresh=true routes to YouTube captions. Refetch the caption track from YouTube instead of serving the stored copy. Available only for videos outside our index; a pipeline-owned video refuses it with invalid_query.",
             "name": "refresh",
             "in": "query"
           },
@@ -12929,7 +15003,7 @@
         ],
         "responses": {
           "200": {
-            "description": "state ready: the transcript (video, quality, source, language, base_language, languages, translation_languages, lines or paragraphs, speakers and revision on Premium, rows_billed, as_of, note). state failed (Premium only): the last Premium transcript for this video failed; job and last_attempt say why, nothing was charged, and retry=true starts a new one.",
+            "description": "state ready: the transcript (video, quality, source, language, base_language, languages, translation_languages, lines or paragraphs, speakers and revision on Arcmira transcripts, rows_billed, as_of, note). state failed (Arcmira only): the last Arcmira transcript for this video failed; job and last_attempt say why, nothing was charged, and retry=true starts a new one.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/X-Request-Id"
@@ -12970,7 +15044,7 @@
             }
           },
           "202": {
-            "description": "state pending: the Premium transcript this read started or joined is in flight; job carries its status and poll interval. No transcript content yet.",
+            "description": "state pending: the Arcmira transcript this read started or joined is in flight; job carries its status and poll interval. No transcript content yet.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/X-Request-Id"
@@ -13003,7 +15077,7 @@
             "$ref": "#/components/responses/AuthenticationError"
           },
           "402": {
-            "description": "quota_exceeded, spend_limit_exceeded, member_limit, on_demand_paused or fair_use_cap. The plan includes Premium but the credits left on the plan and the on-demand budget do not cover this video; quote carries the refused price, limit carries the limit it met when the server holds one, and nothing was charged.",
+            "description": "quota_exceeded, spend_limit_exceeded, member_limit, on_demand_paused or fair_use_cap. The credits left on the plan and the on-demand budget do not cover this video; quote carries the refused price, limit carries the limit it met when the server holds one, and nothing was charged.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/X-Request-Id"
@@ -13021,7 +15095,7 @@
             }
           },
           "403": {
-            "description": "paid_plan_required. error.unlock names the plan that includes Premium; quote carries the price.",
+            "description": "paid_plan_required or read_only_request. error.unlock names the plan when a plan gate blocks; quote carries the price.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/X-Request-Id"
@@ -13048,7 +15122,7 @@
             "$ref": "#/components/responses/ServerError"
           },
           "503": {
-            "description": "transcript_fetching. The caption track is being fetched, or the transcript translated, now. Retry-After and retry_after_seconds carry the wait; a translation also carries progress (done and total lines). Nothing was charged by this call.",
+            "description": "transcript_fetching. The caption track is being fetched, or the transcript translated, now; or a caption fetch did not succeed or could not be queued and none is running, which the message says. Retry-After and retry_after_seconds carry the wait: for a caption fetch 10 seconds, or up to 120 after repeated failed fetches of the video, during which no new fetch starts. A translation in progress carries its own wait and progress (done and total lines). Nothing was charged by this call.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/X-Request-Id"
@@ -13077,8 +15151,8 @@
           "Transcripts"
         ],
         "operationId": "quote_transcription",
-        "summary": "Quote a whole-video Premium transcript",
-        "description": "Optional free quote: what a Premium read of this video would use right now, as credits (charge; quote.rows restates it in rows, and a row is 4 credits), where the credits would come from, and max_on_demand_cents, the on-demand budget the read would need beyond the plan's credits within the account limit. It does not reserve credits or budget and does not start a transcript. A video with no known duration, or one past the 12 hour cap, answers 400 invalid_query with param video_id.",
+        "summary": "Quote a whole-video Arcmira transcript",
+        "description": "Optional free quote: what an Arcmira transcript read of this video would use right now, as credits (charge; quote.rows restates it in rows, and a row is 4 credits), where the credits would come from, and max_on_demand_cents, the on-demand budget the read would need beyond the plan's credits within the account limit. It does not reserve credits or budget and does not start a transcript. A video with no known duration, or one past the 12 hour cap, answers 400 invalid_query with param video_id.",
         "security": [
           {
             "bearerAuth": []
@@ -13152,7 +15226,7 @@
         ],
         "operationId": "list_transcriptions",
         "summary": "List your transcription requests",
-        "description": "Your transcription requests in descending creation time and id order. limit defaults to 20 and accepts 1–100. Follow next_cursor with the same video_id, limit and credential; has_more is false and next_cursor is null on the last page. A traversal excludes requests inserted after its first page. Each entry is a Premium transcript job with its processing and billing state, a `status_url` for the Premium transcript GET, and a `title` field (the video title, null when unknown). The scheduled reconciler advances requests; reading this list never dispatches work or changes billing. In-flight entries carry `eta_seconds` and `next_poll_seconds`.",
+        "description": "Your transcription requests in descending creation time and id order. limit defaults to 20 and accepts 1–100. Follow next_cursor with the same video_id, limit and credential; has_more is false and next_cursor is null on the last page. A traversal excludes requests inserted after its first page. Each entry is an Arcmira transcript job with its processing and billing state, a `status_url` for the Arcmira transcript GET, and a `title` field (the video title, null when unknown). The scheduled reconciler advances requests; reading this list never dispatches work or changes billing. In-flight entries carry `eta_seconds` and `next_poll_seconds`.",
         "security": [
           {
             "bearerAuth": []
@@ -13231,6 +15305,288 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TranscriptionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/ingest/quote": {
+      "post": {
+        "tags": [
+          "Ingest"
+        ],
+        "operationId": "quote_ingest",
+        "summary": "Quote a batch video or channel ingest request",
+        "description": "Free quote for indexing up to 50 direct YouTube videos (videos[]) or up to 25 channels across 1 to 12 UTC date ranges (at most 100 channel-date slices and 500 discovered videos per request). Dates accept YYYY-MM-DD (midnight UTC) or ISO-8601 UTC timestamps ending in Z. Every non-owned billable video is quoted at the flat rate: 10 credits per started 5-minute block for quality=arcmira (speaker-labeled, 22.4:1 proper-noun accuracy vs YouTube auto-captions), or 5 credits per started 5-minute block for quality=youtube (raw YouTube captions), using credits from your plan first and then your on-demand budget. Videos already in Arcmira finish sooner (reflected only in eta_seconds) and never change the flat rate or reveal catalog holdings. Already-owned videos cost 0 credits. When a channel range is too far back to scan in one quote, scan_incomplete is true and confirmable is false with reason range_too_deep — pass specific video IDs (up to 50) or use ranges closer to today. When the whole batch exceeds available credits, fits_in_plan returns the newest videos that fit so you can confirm with mode \"fits_in_plan\".",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestQuoteBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch ingest quote with flat-rate credit totals, per-source rollup, fits_in_plan subset and signed quote_token.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestQuoteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/ingest/jobs": {
+      "post": {
+        "tags": [
+          "Ingest"
+        ],
+        "operationId": "create_ingest_job",
+        "summary": "Confirm a quoted batch ingest job",
+        "description": "Confirms a signed quote from POST /v1/ingest/quote, atomically reserves credits from your plan first and then your on-demand budget with zero batch overshoot, and enqueues the selected videos. Requires an Idempotency-Key header: repeating the same key and quote_id replays the stored confirmation with replayed: true and Idempotency-Replayed: true; reusing a key with a different quote_id returns 409 idempotency_key_reused; confirming an already-confirmed quote under a new key returns 409 quote_already_confirmed with details.job_id. Send mode \"all\" (default) for the full quoted batch, or mode \"fits_in_plan\" to run only the newest videos that fit your plan and on-demand budget. Returns 409 quote_range_too_deep if any channel slice was too far back to scan in one quote, 409 quote_expired if the quote expired, and 409 quote_stale if your live balance dropped after quoting (request a new quote). Terminally unavailable videos are refunded automatically.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header",
+            "example": "8b2f6c3e-4d1a-4e7b-9c05-2f6a1b7d3e90",
+            "description": "1 to 255 printable ASCII characters (0x21 to 0x7E); anything else is 400 invalid_idempotency_key. Persist a unique key and the exact request before sending a logical mutation. A retry returns its stored response with Idempotency-Replayed: true. A changed intent under a finalized key returns 409 idempotency_conflict. Keys belong to the authenticated owner, credential and mutation domain. Current authorization still applies. Receipts have no general 24-hour expiry; signing-secret recovery alone expires after 24 hours or when the secret is displaced."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestConfirmBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch ingest job reserved and enqueued.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "402": {
+            "description": "quota_exceeded, spend_limit_exceeded, member_limit or on_demand_paused. Nothing was reserved; details.fits_in_plan carries the newest subset that fits when available.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "paid_plan_required. Arcmira batch ingest requires a paid plan; unlock.url names the plan.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Conflict. idempotency_conflict means the Idempotency-Key was finalized with a different request intent. The route also answers 409 for a duplicate or a failed precondition, named in its description.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/v1/ingest/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "Ingest"
+        ],
+        "operationId": "get_ingest_job",
+        "summary": "Get batch ingest job status and credit settlement",
+        "description": "Returns the current job state (reserved, enqueued, running, complete, partial, failed_terminal), credit accounting (reserved, settled and released credits), and per-video status rows. Completed videos carry transcript_url; terminally failed videos carry a closed terminal_reason (video_unavailable, live_or_upcoming, over_12_hours or temporary_failure) and their reserved credits are refunded once. Free; uses no credits.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Ingest job id (ij_...) returned by POST /v1/ingest/jobs."
+            },
+            "required": true,
+            "description": "Ingest job id (ij_...) returned by POST /v1/ingest/jobs.",
+            "name": "job_id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Batch ingest job status and per-item progress.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              },
+              "X-Arcmira-Version": {
+                "$ref": "#/components/headers/X-Arcmira-Version"
+              },
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobStatusResponse"
                 }
               }
             }

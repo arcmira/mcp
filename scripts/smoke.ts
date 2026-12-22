@@ -9,8 +9,8 @@
  * challenge, and the script stops there. Prints one line per call and never prints the key. Exit 1
  * when any call is not what the manifest promises. Most probes make one or two API reads. The
  * budget probe makes 40. The purchase probes read a free price with arcmira.price, then send a raw
- * POST /v1/transcriptions from the read sandbox, which the outbound refuses before any request (a
- * Premium purchase happens only inside the transcript GET). The key's usage is read before and after
+ * POST /v1/transcriptions from the read sandbox, which the outbound refuses before any request (an
+ * on-demand Arcmira transcript purchase happens only inside the transcript GET). The key's usage is read before and after
  * each to show neither spent anything. The write tool only lists monitors; the smoke never changes
  * the account.
  */

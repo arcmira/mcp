@@ -39,8 +39,81 @@ const executionSchema = z.discriminatedUnion('ok', [
 export type Execution = z.infer<typeof executionSchema>;
 export type Meter = z.infer<typeof meterSchema>;
 
+const SYNTAX_ERROR_HINT = 'Write statements directly without wrapping in async function (...) { ... }; import and export are not supported.';
+
+/** Find a balanced delimiter while ignoring strings, templates and comments. */
+function matchingDelimiter(source: string, start: number, open: string, close: string): number | null {
+  let depth = 0;
+  let quote = '';
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = start; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (lineComment) {
+      if (ch === '\n' || ch === '\r') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === '*' && next === '/') {
+        blockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      lineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      blockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === open) depth += 1;
+    else if (ch === close && --depth === 0) return i;
+  }
+  return null;
+}
+
+/** Accept a complete async wrapper from agents while leaving ordinary programs untouched. */
+function unwrapAsyncWrapper(code: string): string {
+  const source = code.trim();
+  const prefix = /^(?:async\s+function(?:\s+[A-Za-z_$][\w$]*)?|async)\s*/.exec(source);
+  if (!prefix) return code;
+  const isFunction = /^async\s+function/.test(source);
+  const openParen = source.indexOf('(', prefix[0].length);
+  if (openParen < 0) return code;
+  const closeParen = matchingDelimiter(source, openParen, '(', ')');
+  if (closeParen === null) return code;
+  let bodyStart = closeParen + 1;
+  if (!isFunction) {
+    const arrow = /^\s*=>\s*/.exec(source.slice(bodyStart));
+    if (!arrow) return code;
+    bodyStart += arrow[0].length;
+  } else {
+    bodyStart += /^\s*/.exec(source.slice(bodyStart))?.[0].length ?? 0;
+  }
+  if (source[bodyStart] !== '{') return code;
+  const bodyEnd = matchingDelimiter(source, bodyStart, '{', '}');
+  if (bodyEnd === null || !/^\s*;?\s*$/.test(source.slice(bodyEnd + 1))) return code;
+  return source.slice(bodyStart + 1, bodyEnd);
+}
+
 export function userModule(code: string): string {
-  return `export default async (arcmira, ArcmiraError, console) => {\n${code}\n};`;
+  return `export default async (arcmira, ArcmiraError, console) => {\n${unwrapAsyncWrapper(code)}\n};`;
 }
 
 export function programModule(): string {
@@ -123,8 +196,8 @@ export default {
       return finish({ ok: true, value: value === undefined ? null : value, api_notes: said.notes, lines, logs_truncated, outcome_uncertain: false, ...meter });
     } catch (error) {
       const e = error instanceof Error ? error : new Error(String(error));
-      const { name, message, code, status, unlock, gate, param, retry_after_seconds, retry_after, doc_url, request_id, quote, limit } = e;
-      return finish({ ok: false, error: { name, code: code ?? (name === 'SyntaxError' ? 'syntax_error' : 'program_error'), message: name === 'SyntaxError' ? message + '. Code runs as the body of an async function; import and export are not supported.' : message, status, unlock, gate, param, retry_after_seconds, retry_after, doc_url, request_id, quote, limit }, api_notes: said.notes, lines, logs_truncated, outcome_uncertain: false, ...meter });
+      const { name, message, code, status, unlock, gate, param, received, allowed, example, retryable, details, retry_after_seconds, retry_after, doc_url, request_id, quote, limit } = e;
+      return finish({ ok: false, error: { name, code: code ?? (name === 'SyntaxError' ? 'syntax_error' : 'program_error'), message: name === 'SyntaxError' ? message + '. ' + '${SYNTAX_ERROR_HINT}' : message, status, unlock, gate, param, received, allowed, example, retryable, details, retry_after_seconds, retry_after, doc_url, request_id, quote, limit }, api_notes: said.notes, lines, logs_truncated, outcome_uncertain: false, ...meter });
     }
   },
 };`;
@@ -137,8 +210,8 @@ export type Access = 'read' | 'write';
 const under = (path: string, root: string): boolean => path === root || path.startsWith(`${root}/`);
 
 /**
- * The routes a sandbox program may call, by tool. Read: any GET under /v1, marked read-only, so the API refuses the
- * Premium transcription a GET /v1/transcripts/{video_id} would start. Write adds POST and PATCH under /v1/monitors and PATCH under
+ * The routes a sandbox program may call, by tool. Read: any GET under /v1, marked read-only, so already-indexed
+ * Arcmira transcripts serve 200 ready while the API refuses starting an on-demand transcription on GET /v1/transcripts/{video_id}. Write adds POST and PATCH under /v1/monitors and PATCH under
  * /v1/trackers, never DELETE, and never the webhook secret rotation, which breaks the user's existing
  * webhook verification. A tracker is created inside a monitor, so nothing POSTs under /v1/trackers.
  */
@@ -212,11 +285,11 @@ function unknownOutcome(name: string, code: string, message: string): Execution 
   };
 }
 
-/** What a program that ran past 30 seconds reads. A read program cannot have started a Premium transcription or changed a monitor. */
+/** What a program that ran past 30 seconds reads. A read program cannot have started an on-demand Arcmira transcription or changed a monitor. */
 const TIMEOUT_MESSAGES: Readonly<Record<Access, string>> = {
-  read: 'The program exceeded 30 seconds. Its call count and final outcome are unknown. Requests may still finish and count toward usage. Retry with a smaller program.',
+  read: 'The program exceeded 30 seconds. Its call count and final outcome are unknown. Requests may still finish and count toward usage. Retry with a smaller program: cap sequential transcript fetches to 3 videos per program, or use arcmira.search and transcript max_chars pagination.',
   write:
-    'The program exceeded 30 seconds. Its call count and final outcome are unknown. Requests may still finish and count toward usage; a Premium transcription or monitor change it started may have gone through. Retry with a smaller program: a repeated Premium read never uses credits twice. Check arcmira.monitors.list() before repeating a monitor change.',
+    'The program exceeded 30 seconds. Its call count and final outcome are unknown. Requests may still finish and count toward usage; an Arcmira transcription or monitor change it started may have gone through. Retry with a smaller program: cap sequential transcript fetches to 3 videos per program, or use arcmira.search and transcript max_chars pagination. A repeated Arcmira transcript read never uses credits twice. Check arcmira.monitors.list() before repeating a monitor change.',
 };
 
 export async function runProgram(host: SandboxHost, code: string): Promise<Execution> {
@@ -286,7 +359,7 @@ export async function runProgram(host: SandboxHost, code: string): Promise<Execu
       syntax ? 'SyntaxError' : 'SandboxError',
       syntax ? 'syntax_error' : 'sandbox_error',
       syntax
-        ? `${message}. Code runs as the body of an async function; import and export are not supported.`
+        ? `${message}. ${SYNTAX_ERROR_HINT}`
         : `${message}. The final call count is unknown. Read requests may still finish; inspect status before retrying.`,
     );
   } finally {

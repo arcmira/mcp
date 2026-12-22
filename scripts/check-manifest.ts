@@ -133,10 +133,10 @@ function checkBody(label: string, operation: Operation, body: Record<string, unk
 /** Each tool's effect hints, readOnly, destructive, idempotent and openWorld, and why. */
 const HINTS: Record<AnyToolName, { hints: readonly [boolean, boolean, boolean, boolean]; why: string }> = {
   arcmira_describe: { hints: [true, false, true, false], why: 'reference lookup reads no indexed content and starts nothing' },
-  arcmira_execute_read: { hints: [true, false, false, true], why: 'every request carries the read-only mark, so the API refuses a Premium transcript or translation' },
+  arcmira_execute_read: { hints: [true, false, false, true], why: 'every request carries the read-only mark, so indexed Arcmira transcripts serve directly while the API refuses starting an on-demand transcription or translation' },
   arcmira_execute_write: { hints: [false, true, false, true], why: 'it changes existing monitors' },
   arcmira_youtube_search: { hints: [true, false, true, true], why: 'one search read over public videos' },
-  arcmira_youtube_transcript: { hints: [true, false, true, true], why: 'it reads captions or a transcript the account owns and never starts a transcription' },
+  arcmira_youtube_transcript: { hints: [true, false, true, true], why: 'it reads indexed Arcmira transcripts or YouTube captions and never starts an on-demand transcription' },
   arcmira_entity_mentions: { hints: [true, false, true, true], why: 'reads chronological mentions over public videos' },
   arcmira_entity_momentum: { hints: [true, false, true, true], why: 'reads mention trend metrics over public videos' },
   arcmira_channel_sponsors: { hints: [true, false, true, true], why: 'reads recurring sponsors over public videos' },
@@ -245,7 +245,7 @@ const SAMPLE_CALLS: Record<string, (a: Arcmira) => Promise<unknown>> = {
   episodes: (a) => a.episodes(TBPN, { limit: 10, after: '2026-01-01', before: '2026-09-01' }),
   transcript: (a) =>
     a.transcript('https://www.youtube.com/watch?v=dQw4w9WgXcQ', {
-      quality: 'captions',
+      quality: 'youtube',
       language: 'en',
       timestamps: false,
       start: 0,
@@ -265,7 +265,7 @@ const SAMPLE_CALLS: Record<string, (a: Arcmira) => Promise<unknown>> = {
   status_channel: (a) => a.status({ channelId: MTS }),
   status_me: (a) => a.status({}),
   quote: (a) => a.quote('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
-  transcript_premium: (a) => a.transcript('dQw4w9WgXcQ', { quality: 'premium', retry: true }),
+  transcript_arcmira: (a) => a.transcript('dQw4w9WgXcQ', { quality: 'arcmira', retry: true }),
   monitors_list: (a) => (a.monitors as unknown as Arcmira).list(),
   monitors_trackers: (a) => (a.monitors as unknown as Arcmira).trackers('mon_1'),
   monitors_create: (a) =>
@@ -331,8 +331,8 @@ for (const [name, call] of Object.entries(SAMPLE_CALLS)) {
 
 /** The plain tools call v1 through the server's own ApiClient; replay each with every input set, through a recording fetch. */
 const PLAIN_CALLS: ReadonlyArray<{ tool: AnyToolSpec; input: Record<string, unknown> }> = [
-  { tool: youtubeSearchTool, input: { query: 'Ramp', channel: [TBPN], about: ['ent_14'], by: ['ent_99'], kind: ['sponsored', 'mention'], after: '2026-01-01', before: '2026-09-01', source: 'creator_captions', limit: 5 } },
-  { tool: youtubeTranscriptTool, input: { video: 'https://youtu.be/dQw4w9WgXcQ', start: 60, language: 'de,en' } },
+  { tool: youtubeSearchTool, input: { query: 'Ramp', channel: [TBPN], about: ['ent_14'], by: ['ent_99'], kind: ['sponsored', 'mention'], after: '2026-01-01', before: '2026-09-01', source: 'arcmira', limit: 5 } },
+  { tool: youtubeTranscriptTool, input: { video: 'https://youtu.be/dQw4w9WgXcQ', quality: 'youtube', start: 60, language: 'de,en' } },
   { tool: appsMentionsTool, input: { entity: 'ent_14', channel: TBPN, mode: 'appearances', after: '2026-01-01', before: '2026-09-01', limit: 10, cursor: 'c' } },
   { tool: appsMomentumTool, input: { entity: 'ent_14', days: 30 } },
   { tool: appsSponsorsTool, input: { channel: TBPN, min_ad_reads: 3, status: 'active', limit: 10 } },

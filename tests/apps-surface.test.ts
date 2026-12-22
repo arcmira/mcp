@@ -24,11 +24,8 @@ const ALLOWED_ACCOUNT_LINK = new RegExp(
 );
 /** A link that is not a YouTube watch link, with or without its scheme. */
 const OTHER_LINK = /https?:\/\/(?!(?:www\.)?youtube\.com\/watch\?)\S+|(?<![\w.])(?!(?:www\.)?youtube\.com\/watch\?)(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|dev|app)(?![a-z0-9-])/gi;
-/**
- * The one plan word apps may carry: the transcript kind arcmira_premium, as a value of the search tool's source filter
- * (its enum and the description that names its values) or of a result's source field, and nowhere else.
- */
-const SOURCE_KIND = 'arcmira_premium';
+/** Canonical Arcmira transcript source value returned in search and transcript answers. */
+const SOURCE_KIND = 'arcmira';
 /** The fields that carry a gate or an offer. */
 const GATE_FIELDS = ['gate', 'details', 'unlock', 'freshness', 'access', 'doc_url'];
 const PRICING = 'https://arcmira.com/pricing?src=mcp-tool';
@@ -135,12 +132,10 @@ function strings(reply: ToolReply): Text[] {
  */
 const ENTITY_NAME = /^(?:options\.#\.label|resolved\.#\.(?:name|matched))$/;
 
-/** `text` with what apps may name taken out: the transcript kind where it is a source, and entity names. */
+/** `text` with entity names taken out: entity names are data like a result title, while every tool/error string stays plan-free. */
 function exempt({ path, text }: Text): string {
   const at = path.join('.');
   if (ENTITY_NAME.test(at)) return '';
-  if (text === SOURCE_KIND && (/(?:^|\.)source$/.test(at) || at.endsWith('properties.source.enum.#'))) return '';
-  if (at.endsWith('properties.source.description')) return text.replaceAll(new RegExp(`(?<![a-z_])${SOURCE_KIND}(?![a-z_])`, 'g'), '');
   return text;
 }
 
@@ -413,29 +408,36 @@ describe('/mcp/apps names no plan, price or offer', () => {
     assert.ok(program.error.data.unlock, '/mcp keeps the sign-up action');
   });
 
-  it("names no price in the apps tools' descriptions", async () => {
-    const describe = async (path: string) => ((await listTools(path)) as unknown as Array<{ name: string; description: string }>).find((tool) => tool.name === 'arcmira_feedback')!.description;
-    assert.doesNotMatch(await describe('/mcp/apps'), /cost/i);
-    assert.match(await describe('/mcp'), /Costs nothing\./);
+  it("names no price or credit rates in the apps tools' descriptions", async () => {
+    const describe = async (path: string, name: string) =>
+      ((await listTools(path)) as unknown as Array<{ name: string; description: string }>).find((tool) => tool.name === name)!.description;
+    assert.doesNotMatch(await describe('/mcp/apps', 'arcmira_feedback'), /cost/i);
+    assert.match(await describe('/mcp', 'arcmira_feedback'), /Costs nothing\./);
+    assert.doesNotMatch(await describe('/mcp/apps', 'arcmira_youtube_transcript'), /cr\/5m|credit|cost|price|premium/i);
+    assert.match(await describe('/mcp/apps', 'arcmira_youtube_transcript'), /Arcmira transcript.*YouTube captions/);
+    assert.match(await describe('/mcp', 'arcmira_youtube_transcript'), /10 cr\/5m.*5 cr\/5m/);
   });
 
-  it('names the transcript kind arcmira_premium only as a source value', async () => {
+  it('uses canonical arcmira source and quality values with zero Premium wording on /mcp/apps, even when upstream sends legacy arcmira_premium', async () => {
     const tools = await listTools('/mcp/apps');
     const listed = texts(tools).filter(({ path }) => path.at(-1) !== '$schema');
-    assert.ok(listed.some(({ text }) => text === SOURCE_KIND), 'the source filter offers the kind');
+    assert.ok(listed.some(({ path, text }) => path.join('.').endsWith('properties.source.enum.#') && text === SOURCE_KIND), 'the source filter offers arcmira');
+    assert.ok(listed.some(({ path, text }) => path.join('.').endsWith('properties.quality.enum.#') && text === 'arcmira'), 'the transcript quality filter offers arcmira');
+    assert.ok(listed.some(({ path, text }) => path.join('.').endsWith('properties.quality.enum.#') && text === 'youtube'), 'the transcript quality filter offers youtube');
     // The tool list names youtube.com as where a video comes from, so only its plan words are checked.
     for (const found of listed) assert.doesNotMatch(exempt(found), PLAN, `apps tool list at ${found.path.join('.')}: ${found.text}`);
 
     const transcript = ROUTES[2]!;
-    const read = await replyFor(transcript.tool, transcript.args, () =>
-      Response.json({ state: 'ready', video: { id: VIDEO, title: 'A video', watch_url: `https://www.youtube.com/watch?v=${VIDEO}` }, source: SOURCE_KIND, lines: [{ start: 0, text: 'a line' }], note: 'Premium transcripts name who spoke. Speakers are labelled.' }));
-    const found = strings(read);
-    assert.ok(found.some(({ path, text }) => path.join('.') === 'source' && text === SOURCE_KIND));
-    assertPlanFree(found, 'transcript answer');
+    for (const upstreamSource of ['arcmira', 'arcmira_premium'] as const) {
+      const read = await replyFor(transcript.tool, transcript.args, () =>
+        Response.json({ state: 'ready', video: { id: VIDEO, title: 'A video', watch_url: `https://www.youtube.com/watch?v=${VIDEO}` }, source: upstreamSource, lines: [{ start: 0, text: 'a line' }], note: 'Premium transcripts name who spoke. Speakers are labelled.' }));
+      const found = strings(read);
+      assert.ok(found.some(({ path, text }) => path.join('.') === 'source' && text === SOURCE_KIND));
+      assertPlanFree(found, `transcript answer (${upstreamSource})`);
+    }
 
-    assert.throws(() => assertPlanFree([{ path: ['note'], text: SOURCE_KIND }], 'a note'), 'the kind is exempt only in source');
+    assert.throws(() => assertPlanFree([{ path: ['note'], text: 'arcmira_premium' }], 'a note'), 'legacy source name is never allowed in notes');
     assert.throws(() => assertPlanFree([{ path: ['source'], text: 'Premium' }], 'a source'), 'a plan word in source still fails');
-    assert.throws(() => assertPlanFree([{ path: ['tools', '#', 'inputSchema', 'properties', 'source', 'description'], text: `${SOURCE_KIND} is Premium.` }], 'a description'), 'a sentence naming Premium still fails');
   });
 
   it('answers a retired /mcp tool name as an unknown tool', async () => {

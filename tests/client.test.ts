@@ -81,7 +81,7 @@ describe('the sandbox client', () => {
     await arcmira.recommendations('ent_14');
     await arcmira.search({ query: 'cards', kind: ['sponsored', 'organic'], before: '2026-09-01' });
     await arcmira.episodes(TBPN, { limit: 1 });
-    await arcmira.transcript('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { quality: 'premium', start: 0, end: 60, timestamps: false });
+    await arcmira.transcript('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { quality: 'arcmira', start: 0, end: 60, timestamps: false });
     await arcmira.occurrences({ videoIds: ['dQw4w9WgXcQ'], types: ['organization', 'product'], before: '2026-08-31' });
     await arcmira.status({ channelId: TBPN });
     await arcmira.status();
@@ -98,7 +98,7 @@ describe('the sandbox client', () => {
       '/v1/recommendations?entity_id=ent_14&limit=10',
       '/v1/search?q=cards&kind=sponsored%2Corganic&before=2026-09-01&limit=5',
       `/v1/channels/${TBPN}/videos?limit=1`,
-      '/v1/transcripts/dQw4w9WgXcQ?quality=premium&timestamps=false&start=0&end=60',
+      '/v1/transcripts/dQw4w9WgXcQ?quality=arcmira&timestamps=false&start=0&end=60',
       '/v1/mentions/counts?video_ids=dQw4w9WgXcQ&entity_types=organization%2Cproduct&before=2026-08-31&limit=20',
       `/v1/channels/${TBPN}/coverage?`,
       '/v1/me?',
@@ -135,6 +135,33 @@ describe('the sandbox client', () => {
       await assert.rejects(bad, (e: Error & { code: string }) => e.code === 'invalid_query');
     }
     assert.equal(urls.length, 4, 'rejected queries make no upstream request');
+  });
+
+  it('search accepts the channel alias and gives actionable guidance for video and start/end mistakes', async () => {
+    const { urls, fetch } = recording({ chunks: [] });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+    await arcmira.search({ channel: TBPN });
+    await arcmira.search({ channelIds: [TBPN], channel: TBPN });
+    assert.deepEqual(urls.map((u) => u.searchParams.get('channel_ids')), [TBPN, TBPN]);
+    for (const options of [{ video: 'dQw4w9WgXcQ' }, { videoId: 'dQw4w9WgXcQ' }, { videoUrl: 'https://youtu.be/dQw4w9WgXcQ' }]) {
+      await assert.rejects(arcmira.search(options), (e: Error & { code: string }) => e.code === 'invalid_request' && /transcript\(videoIdOrUrl, \{ max_chars \}\)/.test(e.message) && /occurrences\(\{ videoIds \}\)/.test(e.message));
+    }
+    for (const options of [{ start: 10 }, { end: 20 }]) {
+      await assert.rejects(arcmira.search(options), (e: Error & { code: string }) => e.code === 'invalid_request' && /after and before ISO dates/.test(e.message) && /daysAgo/.test(e.message));
+    }
+  });
+
+  it('recommendations accepts mention, class and object form while retaining strict ids', async () => {
+    const { urls, fetch } = recording({ recommendations: [] });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+    await arcmira.recommendations({ entityId: 'ent_14', class: 'mention', limit: 4 });
+    await arcmira.recommendations('ent_14', { kind: 'mention' });
+    assert.deepEqual(urls.map((u) => `${u.pathname}?${u.searchParams}`), [
+      '/v1/recommendations?entity_id=ent_14&class=mention&limit=4',
+      '/v1/recommendations?entity_id=ent_14&class=mention&limit=10',
+    ]);
+    await assert.rejects(arcmira.recommendations({ entityId: 'Ramp', class: 'mention' }), (e: Error & { code: string }) => e.code === 'id_required');
+    await assert.rejects(arcmira.recommendations('ent_14', { kind: 'organic', class: 'mention' }), (e: Error & { code: string }) => e.code === 'invalid_request' && /must match/.test(e.message));
   });
 
   it('price reads the Premium price of a video, and quote, its old name, reads the same route', async () => {
@@ -183,7 +210,7 @@ describe('the sandbox client', () => {
     ]);
     for (const [call, code] of [
       [() => write.monitors.create({ name: 'A' }), 'invalid_request'],
-      [() => write.monitors.create({ name: 'A', notify_frequency: 'weekly' }), 'invalid_request'],
+      [() => write.monitors.create({ name: 'A', notify_frequency: 'monthly' }), 'invalid_request'],
       [() => write.monitors.create({ name: 'A', notify_frequency: 'daily', color: 'red' }), 'invalid_request'],
       [() => write.monitors.create({ name: 'A', notifyFrequency: 'daily' }), 'invalid_request'],
       [() => write.monitors.update('Competitors monitor name that is far too long'.repeat(5), { paused: true }), 'id_required'],
@@ -216,6 +243,27 @@ describe('the sandbox client', () => {
     await arcmira.resolve({ name: 'Sam', context: 'the My First Million co-host' });
     assert.equal(`${urls[1]?.pathname}?${urls[1]?.searchParams}`, '/v1/entities/resolve?q=Sam&context=the+My+First+Million+co-host&limit=8');
     await assert.rejects(arcmira.resolve('Sam', { context: ['co-host'] }), (e: Error & { code: string }) => e.code === 'invalid_request');
+  });
+
+  it('monitors accept weekly frequency while retaining strict frequency validation', async () => {
+    const bodies: unknown[] = [];
+    const fetch = async (_input: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ monitor: { id: 'mon_1' } });
+    };
+    const { arcmira } = mod.createArcmira({
+      base: 'https://api.arcmira.com',
+      access: 'write',
+      fetch,
+    });
+    const monitors = arcmira.monitors as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await monitors.create({ name: 'Weekly watch', notify_frequency: 'weekly', digest_day: 'monday' });
+    await monitors.update('mon_1', { notify_frequency: 'weekly', digest_day: 'friday' });
+    assert.deepEqual(bodies, [
+      { name: 'Weekly watch', notify_frequency: 'weekly', digest_day: 'monday' },
+      { notify_frequency: 'weekly', digest_day: 'friday' },
+    ]);
+    await assert.rejects(monitors.create({ name: 'A', notify_frequency: 'monthly' }), (e: Error & { code: string }) => e.code === 'invalid_request' && /weekly/.test(e.message));
   });
 
   it('resolve says to move a description into context when a multi-word name finds nothing', async () => {
@@ -275,7 +323,139 @@ describe('the sandbox client', () => {
     await assert.rejects(arcmira.episodes(TBPN, { before: '2026-09-01 noon' }), (e: Error & { code: string }) => e.code === 'invalid_date');
   });
 
-  it('status no longer reads a job: a pending Premium read returns its own job', async () => {
+  it('episodes forwards cursor and transcript forwards max_chars aliases and fields with strict validation', async () => {
+    const { urls, fetch } = recording({ episodes: [], state: 'ready', lines: [], pagination: { next_start: 100, has_more: true, total_chars: 200, returned_chars: 100 } });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+    await arcmira.episodes(TBPN, { limit: 3, cursor: 'opaque-next' });
+    await arcmira.episodes(TBPN, { limit: 3, cursor: null });
+    await arcmira.transcript('dQw4w9WgXcQ', { max_chars: 10_000, fields: 'compact' });
+    await arcmira.transcript('dQw4w9WgXcQ', { maxChars: 20_000, fields: 'full' });
+    await arcmira.transcript({ video: 'dQw4w9WgXcQ', max_chars: 5_000, fields: 'compact' });
+    await arcmira.transcript({ videoId: 'https://youtu.be/dQw4w9WgXcQ', start: 10, end: 60 });
+    assert.equal(urls[0]?.searchParams.get('cursor'), 'opaque-next');
+    assert.equal(urls[1]?.searchParams.get('cursor'), null);
+    assert.deepEqual(Object.fromEntries(urls[2]!.searchParams), { max_chars: '10000', fields: 'compact' });
+    assert.equal(urls[3]?.searchParams.get('max_chars'), '20000');
+    assert.deepEqual(Object.fromEntries(urls[4]!.searchParams), { max_chars: '5000', fields: 'compact' });
+    assert.deepEqual(Object.fromEntries(urls[5]!.searchParams), { start: '10', end: '60' });
+    for (const value of [999, 100_001, 10.5, '10000']) await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { max_chars: value }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { max_chars: 10_000, maxChars: 20_000 }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { fields: 'short' }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    await assert.rejects(arcmira.transcript({ video: 'dQw4w9WgXcQ', videoId: 'cdLeJU_1UH8' }), (e: Error & { code: string }) => e.code === 'invalid_request');
+    assert.equal(urls.length, 6);
+  });
+
+  it('preflight validation catches invalid bounds, enums, ranges and cursors before any HTTP call with structured recovery fields', async () => {
+    const { urls, fetch } = recording({ chunks: [], episodes: [], mentions: [], recommendations: [], sponsors: [], rows: [], state: 'ready', lines: [] });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch, access: 'write' });
+    const monitors = arcmira.monitors as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const structured = (expectedCode: string, expectedParam: string) =>
+      (e: Error & { code: string; param?: string; received?: unknown; allowed?: unknown; example?: string; retryable?: boolean; details?: Record<string, unknown> }) => {
+        assert.equal(e.code, expectedCode);
+        assert.equal(e.param, expectedParam);
+        assert.equal(e.retryable, false);
+        assert.ok('received' in e, `${expectedCode}/${expectedParam} includes received`);
+        assert.ok(e.allowed !== undefined, `${expectedCode}/${expectedParam} includes allowed`);
+        assert.equal(typeof e.example, 'string', `${expectedCode}/${expectedParam} includes example`);
+        assert.equal(e.details?.code, expectedCode);
+        assert.equal(e.details?.param, expectedParam);
+        assert.equal(e.details?.retryable, false);
+        return true;
+      };
+
+    // search bounds, enums and date ordering
+    await assert.rejects(arcmira.search({ query: 'AI agents', limit: 25 }), structured('invalid_request', 'limit'));
+    await assert.rejects(arcmira.search({ query: 'AI agents', limit: 0 }), structured('invalid_request', 'limit'));
+    await assert.rejects(arcmira.search({ query: 'AI agents', source: 'youtube_raw' }), (e: Error & { code: string; param?: string; allowed?: unknown }) => {
+      structured('invalid_request', 'source')(e);
+      assert.deepEqual(e.allowed, ['arcmira', 'creator_captions', 'third_party_quick']);
+      return true;
+    });
+    await assert.rejects(arcmira.search({ query: 'AI agents', kind: ['quote'] }), structured('invalid_kind', 'kind'));
+    await assert.rejects(arcmira.search({ query: 'AI agents', channelIds: ['TBPN'] }), structured('id_required', 'channelIds'));
+    await assert.rejects(arcmira.search({ query: 'AI agents', about: ['Ramp'] }), structured('id_required', 'about'));
+    await assert.rejects(arcmira.search({ query: 'AI agents', after: '2026-02-30' }), structured('invalid_date', 'after'));
+    await assert.rejects(arcmira.search({ query: 'AI agents', after: '2026-09-01', before: '2026-08-01' }), structured('invalid_date', 'after'));
+    await assert.rejects(arcmira.search({ query: 'a' }), structured('invalid_query', 'query'));
+
+    // resolve bounds and enums
+    await assert.rejects(arcmira.resolve('A'), structured('invalid_name', 'name'));
+    await assert.rejects(arcmira.resolve('Ramp', { type: 'company' }), structured('invalid_request', 'type'));
+    await assert.rejects(arcmira.resolve('Ramp', { limit: 20 }), structured('invalid_request', 'limit'));
+
+    // episodes, mentions, recommendations bounds and cursors
+    await assert.rejects(arcmira.episodes(TBPN, { limit: 50 }), structured('invalid_request', 'limit'));
+    await assert.rejects(arcmira.episodes(TBPN, { cursor: '   ' }), structured('invalid_request', 'cursor'));
+    await assert.rejects(arcmira.mentions({ entityId: 'ent_14', limit: 150 }), structured('invalid_request', 'limit'));
+    await assert.rejects(arcmira.mentions({ entityId: 'ent_14', cursor: 123 }), structured('invalid_request', 'cursor'));
+    await assert.rejects(arcmira.recommendations('ent_14', { limit: 0 }), structured('invalid_request', 'limit'));
+    await assert.rejects(arcmira.recommendations('ent_14', { cursor: '' }), structured('invalid_request', 'cursor'));
+
+    // sponsors and occurrences bounds and enums
+    await assert.rejects(arcmira.sponsors(TBPN, { minAdReads: 0 }), structured('invalid_request', 'minAdReads'));
+    await assert.rejects(arcmira.sponsors(TBPN, { status: 'paused' }), structured('invalid_request', 'status'));
+    await assert.rejects(arcmira.sponsors(TBPN, { limit: 250 }), structured('invalid_request', 'limit'));
+    await assert.rejects(arcmira.occurrences({ channelIds: [TBPN], types: ['brand'] }), structured('invalid_request', 'types'));
+    await assert.rejects(arcmira.occurrences({ channelIds: [TBPN], mode: 'all' }), structured('invalid_request', 'mode'));
+    await assert.rejects(arcmira.occurrences({ channelIds: [TBPN], limit: 50 }), structured('invalid_request', 'limit'));
+
+    // transcript start/end, quality, language, flags and video id
+    await assert.rejects(arcmira.transcript('not-a-valid-video-id'), structured('invalid_video', 'video'));
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { quality: 'hd' }), (e: Error & { code: string; param?: string; allowed?: unknown }) => {
+      structured('invalid_request', 'quality')(e);
+      assert.deepEqual(e.allowed, ['arcmira', 'youtube']);
+      return true;
+    });
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { language: 'e' }), structured('invalid_request', 'language'));
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { timestamps: 'false' }), structured('invalid_request', 'timestamps'));
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { retry: 'true' }), structured('invalid_request', 'retry'));
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { start: -1 }), structured('invalid_request', 'start'));
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { end: 0 }), structured('invalid_request', 'end'));
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { start: 120, end: 60 }), structured('invalid_request', 'end'));
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { start: 60, end: 60 }), structured('invalid_request', 'end'));
+
+    // monitors
+    await assert.rejects(monitors.create({ name: 'x'.repeat(101), notify_frequency: 'weekly' }), structured('invalid_request', 'name'));
+    await assert.rejects(monitors.create({ name: 'Watch', notify_frequency: 'weekly', notify_slack: 'yes' }), structured('invalid_request', 'notify_slack'));
+    await assert.rejects(monitors.update('mon_1', { paused: 'true' }), structured('invalid_request', 'paused'));
+    await assert.rejects(monitors.create({ name: 'Watch', notify_frequency: 'weekly', notify_emails: 'a@example.com' }), structured('invalid_request', 'notify_emails'));
+
+    assert.equal(urls.length, 0, 'invalid parameters never trigger an upstream HTTP call');
+  });
+
+  it('quota and spend-limit errors preserve fields and tell the agent to stop retrying', async () => {
+    for (const code of ['quota_exceeded', 'spend_limit_exceeded']) {
+      const { fetch } = recording({ error: { code, message: 'The read is blocked.', gate: 'budget', unlock: { tier: 'pro', url: 'https://arcmira.com/unlock' }, details: { limit: { available: 0 }, quote: { amount: 12 } } } }, { status: 402 });
+      const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+      await assert.rejects(arcmira.transcript('dQw4w9WgXcQ'), (e: Error & { code: string; unlock: unknown; gate: string; limit: unknown; quote: unknown }) => Boolean(e.code === code && /Stop retrying/.test(e.message) && /Stop calling tools/.test(e.message) && /unlock\.url verbatim/.test(e.message) && e.gate === 'budget' && e.unlock && e.limit && e.quote));
+    }
+  });
+
+  it('normalizes canonical and legacy transcript quality and search source aliases, and omits quality when not passed', async () => {
+    const { urls, fetch } = recording({ state: 'ready', lines: [], chunks: [] });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+    await arcmira.transcript('dQw4w9WgXcQ');
+    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' });
+    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'youtube' });
+    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' });
+    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'captions' });
+    await arcmira.search({ query: 'AI agents', source: 'arcmira' });
+    await arcmira.search({ query: 'AI agents', source: 'arcmira_premium' });
+    assert.deepEqual(
+      urls.map((u) => `${u.pathname}?${u.searchParams}`),
+      [
+        '/v1/transcripts/dQw4w9WgXcQ?',
+        '/v1/transcripts/dQw4w9WgXcQ?quality=arcmira',
+        '/v1/transcripts/dQw4w9WgXcQ?quality=youtube',
+        '/v1/transcripts/dQw4w9WgXcQ?quality=arcmira',
+        '/v1/transcripts/dQw4w9WgXcQ?quality=youtube',
+        '/v1/search?q=AI+agents&source=arcmira&limit=5',
+        '/v1/search?q=AI+agents&source=arcmira&limit=5',
+      ],
+    );
+  });
+
+  it('status no longer reads a job: a pending Arcmira transcript read returns its own job', async () => {
     const { urls, fetch } = recording();
     const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
     await assert.rejects(arcmira.status({ jobId: 'j' }), (e: Error & { code: string }) => e.code === 'invalid_request' && /status\(\{ channelId\? \}\)/.test(e.message));
@@ -288,7 +468,7 @@ it('preserves Retry-After even when an upstream error omits the numeric body fie
   await assert.rejects(arcmira.status({}), error => error instanceof Error && 'retry_after' in error && error.retry_after === '9');
 });
 
-describe('Premium reads in the sandbox client', () => {
+describe('Arcmira transcript reads in the sandbox client', () => {
   type Answer = { status: number; body: unknown; headers?: Record<string, string> };
   /**
    * A clock that only moves when the client sleeps, and a fetch that answers each route from its own queue
@@ -307,7 +487,7 @@ describe('Premium reads in the sandbox client', () => {
       },
       fetch: async (input: string, init?: RequestInit) => {
         const url = new URL(input);
-        const route = `${init?.method ?? 'GET'} ${url.pathname}?${url.searchParams.get('quality') ?? 'captions'}`;
+        const route = `${init?.method ?? 'GET'} ${url.pathname}?${url.searchParams.get('quality') ?? 'default'}`;
         sent.push({ route, body: typeof init?.body === 'string' ? JSON.parse(init.body) : null, key: new Headers(init?.headers).get('idempotency-key') });
         const queue = routes[route];
         if (!queue) throw new Error(`unexpected ${route}`);
@@ -318,41 +498,43 @@ describe('Premium reads in the sandbox client', () => {
     return { arcmira, slept, sent };
   }
   const job = responses.get_transcript_pending.body.job;
-  const PREMIUM = 'GET /v1/transcripts/dQw4w9WgXcQ?premium';
+  const ARCMIRA = 'GET /v1/transcripts/dQw4w9WgXcQ?arcmira';
 
-  it('a Premium read of a video not transcribed yet is one read: 202 with the job, then the lines at Retry-After', async () => {
-    const { arcmira, sent, slept } = api({ [PREMIUM]: [responses.get_transcript_pending, responses.get_transcript_premium_ready] });
-    assert.deepEqual(await arcmira.transcript('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { quality: 'premium' }), { ...responses.get_transcript_premium_ready.body, charge: job.charge });
-    assert.deepEqual(sent.map((c) => c.route), [PREMIUM, PREMIUM]);
-    assert.ok(sent.every((c) => c.body === null && c.key === null));
-    assert.deepEqual(slept, [22]);
+  it('an Arcmira read (or legacy premium alias) of an unindexed video is one read: 202 with the job, then the lines at Retry-After', async () => {
+    for (const quality of ['arcmira', 'premium'] as const) {
+      const { arcmira, sent, slept } = api({ [ARCMIRA]: [responses.get_transcript_pending, responses.get_transcript_premium_ready] });
+      assert.deepEqual(await arcmira.transcript('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { quality }), { ...responses.get_transcript_premium_ready.body, charge: job.charge });
+      assert.deepEqual(sent.map((c) => c.route), [ARCMIRA, ARCMIRA]);
+      assert.ok(sent.every((c) => c.body === null && c.key === null));
+      assert.deepEqual(slept, [22]);
+    }
   });
 
   it('a refusal carries the limit the API reported', async () => {
     const refusal = responses.get_transcript_spend_limit_exceeded;
     const limit = { kind: 'on_demand_budget', unit: 'credits', amount: 5000, used: 5000, resets_at: '2026-11-01' };
-    const { arcmira } = api({ [PREMIUM]: [{ ...refusal, body: { error: { ...refusal.body.error, details: { ...refusal.body.error.details, limit } } } }] });
-    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' }), (e: Error & { limit: unknown }) => {
+    const { arcmira } = api({ [ARCMIRA]: [{ ...refusal, body: { error: { ...refusal.body.error, details: { ...refusal.body.error.details, limit } } } }] });
+    await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' }), (e: Error & { limit: unknown }) => {
       assert.deepEqual(e.limit, limit);
       return true;
     });
   });
 
-  it('a Premium read that started the transcription keeps its charge on the ready result', async () => {
-    const { arcmira } = api({ [PREMIUM]: [responses.get_transcript_pending, responses.get_transcript_premium_ready] });
-    const t = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' });
+  it('an Arcmira read that started the transcription keeps its charge on the ready result', async () => {
+    const { arcmira } = api({ [ARCMIRA]: [responses.get_transcript_pending, responses.get_transcript_premium_ready] });
+    const t = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' });
     assert.equal(t.state, 'ready');
     assert.deepEqual(t.charge, job.charge);
   });
 
-  it('a Premium read of a video already transcribed carries no charge', async () => {
-    const { arcmira } = api({ [PREMIUM]: [responses.get_transcript_premium_ready] });
-    assert.equal((await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' })).charge, undefined);
+  it('an Arcmira read of a video already transcribed carries no charge', async () => {
+    const { arcmira } = api({ [ARCMIRA]: [responses.get_transcript_premium_ready] });
+    assert.equal((await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' })).charge, undefined);
   });
 
   it('still pending near 22 seconds into the program, it returns the job with eta_seconds and says to read again; it honors Retry-After', async () => {
-    const { arcmira, slept, sent } = api({ [PREMIUM]: [{ ...responses.get_transcript_pending, headers: { 'retry-after': '12' } }] });
-    const t = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' });
+    const { arcmira, slept, sent } = api({ [ARCMIRA]: [{ ...responses.get_transcript_pending, headers: { 'retry-after': '12' } }] });
+    const t = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' });
     assert.equal(t.state, 'pending');
     assert.equal(t.job.id, job.id);
     assert.equal(t.eta_seconds, 172);
@@ -361,10 +543,10 @@ describe('Premium reads in the sandbox client', () => {
     assert.equal(sent.length, 3);
   });
 
-  it('every Premium read in one program shares the wait, so a second pending video returns at once', async () => {
-    const { arcmira, slept, sent } = api({ [PREMIUM]: [{ ...responses.get_transcript_pending, headers: { 'retry-after': '12' } }] });
-    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' });
-    const second = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' });
+  it('every Arcmira read in one program shares the wait, so a second pending video returns at once', async () => {
+    const { arcmira, slept, sent } = api({ [ARCMIRA]: [{ ...responses.get_transcript_pending, headers: { 'retry-after': '12' } }] });
+    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' });
+    const second = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' });
     assert.equal(second.state, 'pending');
     assert.deepEqual(slept, [12, 10]);
     assert.equal(sent.length, 4);
@@ -372,10 +554,10 @@ describe('Premium reads in the sandbox client', () => {
 
   it('a failed transcription is terminal and never charged again unless the read sends retry, once', async () => {
     for (const failed of [responses.get_transcript_failed, responses.get_transcript_pending_failed_job]) {
-      const { arcmira, sent, slept } = api({ [PREMIUM]: [failed] });
-      const t = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' });
+      const { arcmira, sent, slept } = api({ [ARCMIRA]: [failed] });
+      const t = await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' });
       assert.ok(t.state === 'failed' || t.state === 'refunded');
-      assert.match(t.note, /retry: true.*only when the user asks for another attempt/);
+      assert.match(t.note, /quality: "arcmira", retry: true.*only when the user asks for another attempt/);
       assert.equal(sent.length, 1);
       assert.deepEqual(slept, []);
     }
@@ -390,21 +572,26 @@ describe('Premium reads in the sandbox client', () => {
         return Response.json(answer.body, { status: answer.status, headers: { 'retry-after': '1' } });
       },
     });
-    assert.equal((await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium', retry: true })).state, 'ready');
+    assert.equal((await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira', retry: true })).state, 'ready');
     assert.deepEqual(urls.map((u) => u.searchParams.get('retry')), ['true', null]);
   });
 
-  it('a captions read and a ready Premium read make one call each', async () => {
-    const { arcmira, sent } = api({ 'GET /v1/transcripts/dQw4w9WgXcQ?captions': [responses.get_transcript_ready], [PREMIUM]: [responses.get_transcript_premium_ready] });
+  it('an omitted-quality read, a youtube captions read, and a ready Arcmira read make one call each', async () => {
+    const { arcmira, sent } = api({
+      'GET /v1/transcripts/dQw4w9WgXcQ?default': [responses.get_transcript_premium_ready],
+      'GET /v1/transcripts/dQw4w9WgXcQ?youtube': [responses.get_transcript_ready],
+      [ARCMIRA]: [responses.get_transcript_premium_ready],
+    });
     await arcmira.transcript('dQw4w9WgXcQ');
-    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' });
-    assert.equal(sent.length, 2);
+    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'youtube' });
+    await arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' });
+    assert.equal(sent.length, 3);
   });
 
-  it('a refused Premium read throws with the quote from error.details, and prepare and wait name the read', async () => {
+  it('a refused Arcmira read throws with the quote from error.details, and prepare and wait name the read', async () => {
     for (const refusal of [responses.get_transcript_spend_limit_exceeded, responses.get_transcript_paid_plan_required]) {
-      const { arcmira, sent } = api({ [PREMIUM]: [refusal] });
-      await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { quality: 'premium' }), (e: Error & { code: string; quote: unknown; unlock: unknown }) => {
+      const { arcmira, sent } = api({ [ARCMIRA]: [refusal] });
+      await assert.rejects(arcmira.transcript('dQw4w9WgXcQ', { quality: 'arcmira' }), (e: Error & { code: string; quote: unknown; unlock: unknown }) => {
         assert.equal(e.code, refusal.body.error.code);
         assert.deepEqual(e.quote, refusal.body.error.details.quote);
         assert.deepEqual(e.unlock, refusal.body.error.unlock);
@@ -412,7 +599,7 @@ describe('Premium reads in the sandbox client', () => {
       });
       assert.equal(sent.length, 1);
       for (const retired of [arcmira.prepare('dQw4w9WgXcQ'), arcmira.wait(job)]) {
-        await assert.rejects(retired, (e: Error & { code: string }) => e.code === 'method_retired' && /quality: "premium"/.test(e.message));
+        await assert.rejects(retired, (e: Error & { code: string }) => e.code === 'method_retired' && /quality: "arcmira"/.test(e.message));
       }
     }
   });

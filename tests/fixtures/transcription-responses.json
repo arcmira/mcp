@@ -1,5 +1,5 @@
 {
-  "_source": "Bodies the v1 backend answers per its OpenAPI document. A Premium read of a video not yet transcribed uses credits from the plan inside GET /v1/transcripts/{video_id}: 202 pending with the job and Retry-After, 200 ready, or a refusal whose quote is under error.details. The failed body and names[] on POST /v1/monitors/{id}/entities follow the API as deployed; tests/fixtures/openapi.json carries names[] and retry until the document does.",
+  "_source": "Bodies the v1 backend answers per its OpenAPI document. An Arcmira transcript read of an unindexed video uses credits from the plan inside GET /v1/transcripts/{video_id}: 202 pending with the job and Retry-After, 200 ready, or a refusal whose quote is under error.details. The failed body and names[] on POST /v1/monitors/{id}/entities follow the API as deployed.",
   "get_transcript_ready": {
     "status": 200,
     "body": {
@@ -13,7 +13,7 @@
         "duration_seconds": 3600,
         "watch_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
       },
-      "quality": "captions",
+      "quality": "youtube",
       "source": "creator_captions",
       "language": "en",
       "languages": [
@@ -68,8 +68,8 @@
         "duration_seconds": 3600,
         "watch_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
       },
-      "quality": "premium",
-      "source": "arcmira_premium",
+      "quality": "arcmira",
+      "source": "arcmira",
       "language": "en",
       "languages": [],
       "lines": [
@@ -125,7 +125,7 @@
     },
     "body": {
       "state": "pending",
-      "quality": "premium",
+      "quality": "arcmira",
       "video_id": "dQw4w9WgXcQ",
       "job": {
         "id": "6f1c2b9e-1d2a-4c55-9a43-6b7f0e2d9c11",
@@ -202,7 +202,7 @@
       "error": {
         "type": "permission_error",
         "code": "paid_plan_required",
-        "message": "Premium transcripts require Pro. Open unlock.url to start Pro.",
+        "message": "Arcmira transcripts require Pro. Open unlock.url to start Pro.",
         "gate": "plan",
         "unlock": {
           "tier": "pro",
@@ -229,7 +229,7 @@
     "status": 200,
     "body": {
       "state": "failed",
-      "quality": "premium",
+      "quality": "arcmira",
       "video_id": "dQw4w9WgXcQ",
       "last_attempt": {
         "status": "refunded",
@@ -244,7 +244,7 @@
     },
     "body": {
       "state": "pending",
-      "quality": "premium",
+      "quality": "arcmira",
       "video_id": "dQw4w9WgXcQ",
       "job": {
         "id": "6f1c2b9e-1d2a-4c55-9a43-6b7f0e2d9c11",

@@ -41,8 +41,8 @@ const SEARCH_BODY = {
       channel_id: TBPN,
       channel_name: 'TBPN',
       channel_page: 'https://arcmira.com/yt/tbpn',
-      source: 'arcmira_premium',
-      source_label: 'Arcmira transcript',
+      source: 'arcmira',
+      source_label: 'Arcmira',
       published_at: '2026-08-04T17:00:00.000Z',
       text: 'Jordi Hays: Stablecoins are the real story this quarter.\nJohn Coogan: Every fintech wants one now.',
       start_seconds: 4787,
@@ -93,7 +93,7 @@ describe('arcmira_youtube_search', () => {
         watch_url: `https://arcmira.com/watch?v=${VIDEO}&t=4787`,
         video_id: VIDEO,
         channel_id: TBPN,
-        source: 'arcmira_premium',
+        source: 'arcmira',
         speakers: [
           { id: 'ent_99', name: 'Jordi Hays' },
           { id: 'ent_98', name: 'John Coogan' },
@@ -106,6 +106,21 @@ describe('arcmira_youtube_search', () => {
     assert.equal(body.search_index, undefined, 'a live index adds nothing');
     assert.equal(body.call_id, undefined, 'a result with passages names no call');
     assert.deepEqual(reply.result.structuredContent, body);
+  });
+
+  it('exposes canonical source values in schema and forwards arcmira and legacy arcmira_premium as source=arcmira', async () => {
+    const tool = (await listTools()).find((t) => t.name === 'arcmira_youtube_search');
+    assert.deepEqual(
+      (tool?.inputSchema.properties.source as { enum?: string[] } | undefined)?.enum,
+      ['arcmira', 'creator_captions', 'third_party_quick'],
+    );
+    for (const source of ['arcmira', 'arcmira_premium'] as const) {
+      const api = upstream(() => Response.json({ ...SEARCH_BODY, chunks: [{ ...SEARCH_BODY.chunks[0]!, source: 'arcmira_premium' }] }));
+      const reply = await callTool('arcmira_youtube_search', { query: 'stablecoins', source, after: '2026-01-01' }, api.handler);
+      assert.equal(reply.result.isError, undefined, textOf(reply));
+      assert.equal(api.requests[0]!.searchParams.get('source'), 'arcmira', source);
+      assert.equal(JSON.parse(textOf(reply)).results[0].source, 'arcmira', 'legacy chunk source normalized');
+    }
   });
 
   it('covers the last 90 days when neither after nor before is given, and keeps a catching-up note and an empty answer\'s call_id', async () => {
@@ -215,9 +230,11 @@ describe('arcmira_youtube_search', () => {
 });
 
 /** A long transcript: three hours, a line every 1.4 to 3.4 seconds, so some lines share a second. */
-/** The API's caption note, and the sentences it adds for a default-Premium account that owns no Premium transcript. */
+/** The API's caption note, and the sentences it adds for an unindexed video (canonical and legacy rollout wording). */
 const CAPTION_NOTE = "This transcript is the video's own caption track. `language` says which track you got.";
-const DEFAULT_PREMIUM_NOTE =
+const UNINDEXED_ARCMIRA_NOTE =
+  'These are YouTube captions because this video does not have an indexed Arcmira transcript yet. Pass quality=arcmira to start a speaker-labeled Arcmira transcript using credits from your plan, then your on-demand budget, or pass quality=youtube to drop this note.';
+const LEGACY_PREMIUM_NOTE =
   "These are captions because this account's default transcript quality is premium and the account has no Premium transcript of this video. Pass quality=premium to start one with credits from the account's plan, then its on-demand budget, or quality=captions to drop this note.";
 
 function longTranscript(withSpeakers: boolean) {
@@ -231,8 +248,8 @@ function longTranscript(withSpeakers: boolean) {
   return {
     state: 'ready',
     video: { id: VIDEO, title: 'The long interview', channel_id: TBPN, channel_name: 'TBPN', published_at: '2026-08-04T17:00:00.000Z', duration_seconds: 3 * 3600, watch_url: `https://www.youtube.com/watch?v=${VIDEO}` },
-    quality: withSpeakers ? 'premium' : 'captions',
-    source: withSpeakers ? 'arcmira_premium' : 'third_party_quick',
+    quality: withSpeakers ? 'arcmira' : 'youtube',
+    source: withSpeakers ? 'arcmira' : 'third_party_quick',
     language: 'en',
     languages: [],
     lines,
@@ -243,9 +260,34 @@ function longTranscript(withSpeakers: boolean) {
 }
 
 describe('arcmira_youtube_transcript', () => {
-  it('is listed read-only, idempotent and open-world, with a title', async () => {
+  it('is listed read-only, idempotent and open-world, with a title and canonical quality enum', async () => {
     const tool = (await listTools()).find((t) => t.name === 'arcmira_youtube_transcript');
     assert.deepEqual(tool?.annotations, { title: 'Read a YouTube transcript', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+    assert.deepEqual((tool?.inputSchema.properties.quality as { enum?: string[] } | undefined)?.enum, ['arcmira', 'youtube']);
+  });
+
+  it('omits quality when not passed, and forwards canonical and legacy quality aliases normalized to arcmira or youtube', async () => {
+    const omitted = upstream(() => Response.json(longTranscript(true)));
+    const defaultReply = await callTool('arcmira_youtube_transcript', { video: VIDEO }, omitted.handler);
+    assert.equal(defaultReply.result.isError, undefined, textOf(defaultReply));
+    assert.deepEqual(Object.fromEntries(omitted.requests[0]!.searchParams), { src: 'mcp-tool' });
+
+    for (const [passed, sent] of [
+      ['arcmira', 'arcmira'],
+      ['youtube', 'youtube'],
+      ['premium', 'arcmira'],
+      ['captions', 'youtube'],
+    ] as const) {
+      const api = upstream(() => Response.json(longTranscript(sent === 'arcmira')));
+      const reply = await callTool('arcmira_youtube_transcript', { video: VIDEO, quality: passed }, api.handler);
+      assert.equal(reply.result.isError, undefined, `${passed}: ${textOf(reply)}`);
+      assert.deepEqual(Object.fromEntries(api.requests[0]!.searchParams), { quality: sent, src: 'mcp-tool' }, passed);
+    }
+
+    const bad = upstream(() => Response.json(longTranscript(false)));
+    const rejected = await callTool('arcmira_youtube_transcript', { video: VIDEO, quality: 'hd' }, bad.handler);
+    assert.equal(rejected.result.isError, true);
+    assert.deepEqual(bad.requests, []);
   });
 
   for (const withSpeakers of [false, true]) {
@@ -306,7 +348,7 @@ describe('arcmira_youtube_transcript', () => {
     assert.deepEqual(linesOf(reply), []);
   });
 
-  it('never starts or waits on a Premium transcription: a pending answer ends the call and names arcmira_execute_write', async () => {
+  it('never starts or waits on an on-demand Arcmira transcription: a pending answer ends the call and names arcmira_execute_write', async () => {
     const api = upstream(() => Response.json({ state: 'pending', video_id: VIDEO, job: { id: 'job_1', state: 'pending', eta_seconds: 300 } }, { status: 202, headers: { 'retry-after': '10' } }));
     const reply = await callTool('arcmira_youtube_transcript', { video: VIDEO }, api.handler);
     assert.equal(reply.result.isError, true);
@@ -318,7 +360,7 @@ describe('arcmira_youtube_transcript', () => {
     assert.equal(api.requests[0]!.searchParams.get('quality'), null);
   });
 
-  it('a video with no caption track is not found, with the way to a Premium transcript and no charge', async () => {
+  it('a video with no caption track is not found, with the way to an Arcmira transcript and no charge', async () => {
     const api = upstream(() => apiError(404, { type: 'not_found', code: 'transcript_unavailable', message: 'This video has no captions in en.' }));
     const reply = await callTool('arcmira_youtube_transcript', { video: `https://www.youtube.com/watch?v=${VIDEO}&t=42` }, api.handler);
     assert.equal(reply.result.isError, true);
@@ -330,42 +372,56 @@ describe('arcmira_youtube_transcript', () => {
     assert.deepEqual(api.requests.map((url) => url.pathname), [`/v1/transcripts/${VIDEO}`]);
   });
 
-  it('replaces the API\'s quality=premium advice to a default-Premium account with the way this server starts one, and keeps other notes as sent', async () => {
-    const api = upstream(() => Response.json({ ...longTranscript(false), note: `${CAPTION_NOTE} ${DEFAULT_PREMIUM_NOTE}` }));
-    const reply = await callTool('arcmira_youtube_transcript', { video: VIDEO }, api.handler);
-    const note = metadataOf(reply).note as string;
-    assert.ok(note.startsWith(CAPTION_NOTE), note);
-    assert.doesNotMatch(note, /quality=/);
-    assert.match(note, /no Premium transcript of this video\. arcmira_execute_write starts one/);
+  it('replaces the API\'s canonical and legacy unindexed quality advice with the way this server starts one, and keeps other notes as sent', async () => {
+    for (const rawNote of [UNINDEXED_ARCMIRA_NOTE, LEGACY_PREMIUM_NOTE]) {
+      const api = upstream(() => Response.json({ ...longTranscript(false), note: `${CAPTION_NOTE} ${rawNote}` }));
+      const reply = await callTool('arcmira_youtube_transcript', { video: VIDEO }, api.handler);
+      const note = metadataOf(reply).note as string;
+      assert.ok(note.startsWith(CAPTION_NOTE), note);
+      assert.doesNotMatch(note, /quality=/);
+      assert.match(note, /does not have an indexed Arcmira transcript yet\. arcmira_execute_write starts one with arcmira\.transcript\(video, \{ quality: "arcmira" \}\)/);
+    }
 
     const plain = upstream(() => Response.json({ ...longTranscript(false), note: CAPTION_NOTE }));
     assert.equal(metadataOf(await callTool('arcmira_youtube_transcript', { video: VIDEO }, plain.handler)).note, CAPTION_NOTE);
   });
 
-  it('says in one sentence why a read in another language is captions, with no quality argument or cost, and on /mcp/apps leaves the sentence out', async () => {
-    // The API's note when a default-Premium account reads its own Premium transcript with language=ja and no quality, from the API change of 2026-11-12.
-    const untranslated =
+  it('says in one sentence why a read in another language is captions (canonical and legacy notes), with no quality argument or cost, and on /mcp/apps leaves the sentence out', async () => {
+    const canonical =
+      "These are YouTube captions because this read did not pass quality=arcmira, and the account's Arcmira transcript of this video has not been translated into Japanese. To read it in Japanese, pass quality=arcmira&language=ja. The translation uses credits from your plan, then your on-demand budget.";
+    const legacy =
       "These are captions because this read did not pass quality=premium, and the account's Premium transcript of this video has not been translated into Japanese. To read it in Japanese, pass quality=premium&language=ja. The translation uses credits from the plan, then the on-demand budget the account set.";
-    const api = upstream(() => Response.json({ ...longTranscript(false), language: 'ja', note: `${CAPTION_NOTE} ${untranslated}` }));
-    const read = (path: string) => callTool('arcmira_youtube_transcript', { video: VIDEO, language: 'ja' }, api.handler, {}, path);
-    assert.equal(metadataOf(await read('/mcp')).note, `${CAPTION_NOTE} These are captions because the account's Premium transcript of this video has not been translated into Japanese.`);
-    assert.equal(metadataOf(await read('/mcp/apps')).note, CAPTION_NOTE);
+    for (const untranslated of [canonical, legacy]) {
+      const api = upstream(() => Response.json({ ...longTranscript(false), language: 'ja', note: `${CAPTION_NOTE} ${untranslated}` }));
+      const read = (path: string) => callTool('arcmira_youtube_transcript', { video: VIDEO, language: 'ja' }, api.handler, {}, path);
+      assert.equal(metadataOf(await read('/mcp')).note, `${CAPTION_NOTE} These are YouTube captions because the account's Arcmira transcript of this video has not been translated into Japanese.`);
+      assert.equal(metadataOf(await read('/mcp/apps')).note, CAPTION_NOTE);
+    }
   });
 
-  it('keeps the first sentence of the 400 for a missing caption language, with no quality argument, and a program reads the whole message', async () => {
-    // The API's 400 when YouTube offers no Japanese captions for the video.
-    const first = 'YouTube does not offer Japanese captions for this video, so a captions read cannot return them; translation_languages lists the languages it can.';
-    const message = `${first} A Premium transcript of this video can be read in Japanese with quality=premium&language=ja, at the Premium rate.`;
-    const body = { error: { type: 'invalid_request_error', code: 'invalid_query', message, doc_url: 'https://arcmira.com/docs/errors#invalid_query', request_id: 'req_fixture' }, translation_languages: ['en', 'es'] };
-    const api = upstream(() => Response.json(body, { status: 400 }));
-    for (const path of ['/mcp', '/mcp/apps']) {
-      const reply = await callTool('arcmira_youtube_transcript', { video: VIDEO, language: 'ja' }, api.handler, {}, path);
-      assert.equal(reply.result.isError, true);
-      assert.equal((reply.result.structuredContent as { error: { message: string } }).error.message, first, path);
+  it('keeps the first sentence of the 400 for a missing caption language (canonical and legacy), with no quality argument, and a program reads the whole message', async () => {
+    for (const [first, rest] of [
+      [
+        'YouTube does not offer Japanese captions for this video, so a YouTube captions read cannot return them; translation_languages lists the languages it can.',
+        'An Arcmira transcript of this video can be read in Japanese with quality=arcmira&language=ja, at the Arcmira rate.',
+      ],
+      [
+        'YouTube does not offer Japanese captions for this video, so a captions read cannot return them; translation_languages lists the languages it can.',
+        'A Premium transcript of this video can be read in Japanese with quality=premium&language=ja, at the Premium rate.',
+      ],
+    ] as const) {
+      const message = `${first} ${rest}`;
+      const body = { error: { type: 'invalid_request_error', code: 'invalid_query', message, doc_url: 'https://arcmira.com/docs/errors#invalid_query', request_id: 'req_fixture' }, translation_languages: ['en', 'es'] };
+      const api = upstream(() => Response.json(body, { status: 400 }));
+      for (const path of ['/mcp', '/mcp/apps']) {
+        const reply = await callTool('arcmira_youtube_transcript', { video: VIDEO, language: 'ja' }, api.handler, {}, path);
+        assert.equal(reply.result.isError, true);
+        assert.equal((reply.result.structuredContent as { error: { message: string } }).error.message, first, path);
+      }
+      const program = `try { await arcmira.transcript("${VIDEO}", { language: "ja" }); } catch (e) { return [e.code, e.message]; }`;
+      const read = await callTool('arcmira_execute_read', { code: program }, api.handler, { LOADER: fakeLoader() });
+      assert.deepEqual(JSON.parse(textOf(read)).value, ['invalid_query', message]);
     }
-    const program = `try { await arcmira.transcript("${VIDEO}", { language: "ja" }); } catch (e) { return [e.code, e.message]; }`;
-    const read = await callTool('arcmira_execute_read', { code: program }, api.handler, { LOADER: fakeLoader() });
-    assert.deepEqual(JSON.parse(textOf(read)).value, ['invalid_query', message]);
   });
 
   it('refuses a value that names no YouTube video before any read', async () => {
@@ -493,13 +549,15 @@ describe('/mcp/apps', () => {
     assert.match(JSON.stringify(program), /arcmira_execute_read/);
   });
 
-  it("keeps a default-Premium account's caption note to the caption facts: no tier, quality argument, price, credits or other tool", async () => {
-    const api = upstream(() => Response.json({ ...longTranscript(false), note: `${CAPTION_NOTE} ${DEFAULT_PREMIUM_NOTE}` }));
-    const note = metadataOf(await callTool('arcmira_youtube_transcript', { video: VIDEO }, api.handler, {}, '/mcp/apps')).note as string;
-    assert.equal(note, CAPTION_NOTE);
-    assert.doesNotMatch(note, /premium|quality|credit|price|plan|upgrade|arcmira_/i);
-    const only = upstream(() => Response.json({ ...longTranscript(false), note: DEFAULT_PREMIUM_NOTE }));
-    assert.equal(metadataOf(await callTool('arcmira_youtube_transcript', { video: VIDEO }, only.handler, {}, '/mcp/apps')).note, undefined);
+  it("keeps an unindexed video's caption note to the caption facts on /mcp/apps: no tier, quality argument, price, credits or other tool", async () => {
+    for (const rawNote of [UNINDEXED_ARCMIRA_NOTE, LEGACY_PREMIUM_NOTE]) {
+      const api = upstream(() => Response.json({ ...longTranscript(false), note: `${CAPTION_NOTE} ${rawNote}` }));
+      const note = metadataOf(await callTool('arcmira_youtube_transcript', { video: VIDEO }, api.handler, {}, '/mcp/apps')).note as string;
+      assert.equal(note, CAPTION_NOTE);
+      assert.doesNotMatch(note, /premium|quality|credit|price|plan|upgrade|arcmira_/i);
+      const only = upstream(() => Response.json({ ...longTranscript(false), note: rawNote }));
+      assert.equal(metadataOf(await callTool('arcmira_youtube_transcript', { video: VIDEO }, only.handler, {}, '/mcp/apps')).note, undefined);
+    }
     const plain = upstream(() => Response.json({ ...longTranscript(false), note: CAPTION_NOTE }));
     assert.equal(metadataOf(await callTool('arcmira_youtube_transcript', { video: VIDEO }, plain.handler, {}, '/mcp/apps')).note, CAPTION_NOTE);
   });

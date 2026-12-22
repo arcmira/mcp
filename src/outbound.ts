@@ -17,11 +17,14 @@ const OUTBOUND_BODY_CAP = 16_384;
 
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
 
-/** What an arcmira_execute_read program reads, as write_tool_required, when the API refuses its marked request for a Premium transcript or translation. */
+/** What an arcmira_execute_read program reads, as write_tool_required, when the API refuses its marked request for an on-demand Arcmira transcript or translation. */
 export const WRITE_TOOL_REQUIRED =
-  'This read would start a Premium transcript or translation, and arcmira_execute_read only reads, so nothing was charged. Run it in arcmira_execute_write. It uses credits from your plan, then your on-demand budget.';
-/** The API's read_only_request message for a Premium transcript or translation, exactly. Any other message is another refusal. */
-const PREMIUM_REFUSAL = 'This request is marked read-only and would have started a Premium transcript or translation, so nothing was charged.';
+  'This read would start an Arcmira transcript or translation, and arcmira_execute_read only reads, so nothing was charged. Run it in arcmira_execute_write. It uses credits from your plan, then your on-demand budget.';
+/** The API's read_only_request messages for starting an Arcmira transcript or translation (canonical and legacy rollout wording), exactly. Any other message is another refusal. */
+const TRANSCRIPT_REFUSALS: ReadonlySet<unknown> = new Set([
+  'This request is marked read-only and would have started an Arcmira transcript or translation, so nothing was charged.',
+  'This request is marked read-only and would have started a Premium transcript or translation, so nothing was charged.',
+]);
 
 function refused(base: URL, access: Access, method: string, path: string, message?: string): Response {
   const writable = access === 'read' && outboundAllowed('write', method, path);
@@ -46,7 +49,7 @@ function refused(base: URL, access: Access, method: string, path: string, messag
 }
 
 /**
- * The API's Premium read_only_request refusal as write_tool_required in WRITE_TOOL_REQUIRED's words, for a client method and a
+ * The API's Arcmira transcript read_only_request refusal as write_tool_required in WRITE_TOOL_REQUIRED's words, for a client method and a
  * raw fetch() alike. Any other answer, another read_only_request included, reaches the program as the API sent it.
  */
 async function asWriteToolRequired(response: Response): Promise<Response> {
@@ -55,7 +58,7 @@ async function asWriteToolRequired(response: Response): Promise<Response> {
     .clone()
     .json()
     .catch(() => null)) as { error?: Record<string, unknown> } | null;
-  if (body?.error?.code !== 'read_only_request' || body.error.message !== PREMIUM_REFUSAL) return response;
+  if (body?.error?.code !== 'read_only_request' || !TRANSCRIPT_REFUSALS.has(body.error.message)) return response;
   const headers = new Headers(response.headers);
   headers.delete('content-length');
   headers.delete('content-encoding');
