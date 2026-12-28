@@ -480,7 +480,7 @@ export const appsEpisodesTool: ToolSpec<typeof episodesInput> = {
   name: 'arcmira_channel_episodes',
   title: 'List indexed YouTube episodes',
   description:
-    'Lists the newest indexed episodes of a YouTube channel or podcast with video ids, publish dates, durations and watch links, plus index freshness dates. Pass include_coverage: true to also check total searchable videos for the show.',
+    'Lists the newest indexed episodes of a YouTube channel or podcast in episodes[] (not videos) with video ids, publish dates, durations and watch links, plus index freshness dates. Pass include_coverage: true to also check total searchable videos for the show.',
   annotations: READ_ONLY,
   inputSchema: episodesInput,
   async run(input, { api, call }) {

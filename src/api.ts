@@ -64,6 +64,7 @@ export interface ApiErrorBody {
   };
   retry_after_seconds?: number;
   retry_after?: string;
+  retryable?: boolean;
   doc_url: string;
   request_id: string;
 }

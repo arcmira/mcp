@@ -154,6 +154,40 @@ describe('the sandbox program', () => {
     assert.equal(JSON.parse(renderExecution(silent)).value, null);
   });
 
+  it('appends an episodes shape hint on TypeError after calling episodes() without changing the wire contract', async () => {
+    const { host: h } = host({
+      [`/v1/channels/${TBPN}/videos`]: () => Response.json({ episodes: [{ video_id: 'dQw4w9WgXcQ', title: 'Latest' }], has_more: false, next_cursor: null }),
+    });
+    const okRun = await runProgram(h, `return await arcmira.episodes("${TBPN}", { limit: 1 });`);
+    assert.equal(okRun.ok, true);
+    if (okRun.ok) {
+      assert.deepEqual(Object.keys(okRun.value as Record<string, unknown>).sort(), ['episodes', 'has_more', 'next_cursor']);
+      assert.equal('videos' in (okRun.value as Record<string, unknown>), false);
+    }
+    const crashed = await runProgram(h, `const ep = await arcmira.episodes("${TBPN}", { limit: 1 }); return ep.videos.map(v => v.video_id);`);
+    assert.equal(crashed.ok, false);
+    if (!crashed.ok) {
+      assert.equal(crashed.error.code, 'program_error');
+      assert.equal(crashed.error.name, 'TypeError');
+      assert.match(crashed.error.message, /read \.episodes, not \.videos/);
+    }
+  });
+
+  it('surfaces soft transcript batching warnings through api_notes when fetching 4+ videos in one program', async () => {
+    const { host: h } = host({
+      '/v1/transcripts': () => Response.json({ state: 'ready', lines: [{ start: 0, text: 'hello' }] }),
+    });
+    const run = await runProgram(
+      h,
+      `const out = []; for (const id of ["vid00000001","vid00000002","vid00000003","vid00000004"]) { const t = await arcmira.transcript(id); out.push(t.lines.length); } return out;`,
+    );
+    assert.equal(run.ok, true);
+    const rendered = JSON.parse(renderExecution(run));
+    assert.deepEqual(rendered.value, [1, 1, 1, 1]);
+    assert.ok(Array.isArray(rendered.api_notes));
+    assert.match(rendered.api_notes[0].note, /<=2-3 videos per call/);
+  });
+
   it('caps the rendered output and says how to shrink it', async () => {
     const { host: h } = host({});
     const run = await runProgram(h, `return "x".repeat(${RESULT_CAP + 500});`);
@@ -186,7 +220,15 @@ it('a timeout reports unknown calls after an in-flight read and clears its timer
     assert.equal(outcome.ok, false);
     assert.equal(outcome.calls, null);
     assert.equal(outcome.outcome_uncertain, true);
-    messages[access] = JSON.parse(renderExecution(outcome)).error.message;
+    const rendered = JSON.parse(renderExecution(outcome));
+    messages[access] = rendered.error.message;
+    assert.equal(rendered.error.code, 'timeout');
+    assert.equal(rendered.error.retryable, true);
+    assert.equal(rendered.error.details.timeout_ms, 30_000);
+    assert.equal(rendered.error.details.recommended_max_videos, 3);
+    assert.match(rendered.error.details.pagination_hint, /max_chars.*next_start/);
+    assert.match(messages[access]!, /Hit the 30s Code Mode limit/);
+    assert.match(messages[access]!, /<=2-3 videos per call/);
     assert.match(messages[access]!, /may still finish/);
   }
   assert.doesNotMatch(messages.read!, /Arcmira transcription|monitor/);

@@ -224,6 +224,12 @@ describe('arcmira_youtube_search', () => {
       assert.equal(badReply.result.isError, true, JSON.stringify(badInput));
       const body = badReply.result.structuredContent as { error: Record<string, unknown> };
       assert.equal(body.error.code, 'invalid_query', JSON.stringify(badInput));
+      assert.equal(body.error.param, 'query', JSON.stringify(badInput));
+      assert.equal(body.error.retryable, false, JSON.stringify(badInput));
+      assert.match(String(body.error.message), /channel_ids/, JSON.stringify(badInput));
+      assert.match(String(body.error.message), /about/, JSON.stringify(badInput));
+      assert.match(String(body.error.message), /entity_ids/, JSON.stringify(badInput));
+      assert.match(String(body.error.message), /speaker_ids/, JSON.stringify(badInput));
       assert.deepEqual(badApi.requests, [], JSON.stringify(badInput));
     }
   });
@@ -430,6 +436,47 @@ describe('arcmira_youtube_transcript', () => {
     assert.equal(reply.result.isError, true);
     assert.match(textOf(reply), /YouTube video id/);
     assert.deepEqual(api.requests, []);
+  });
+
+  it('formats daily_video_cap_exceeded, quota_exceeded and spend_limit_exceeded on /mcp with retryable: false and verbatim unlock stop-retry directive', async () => {
+    const unlock = { tier: 'pro', url: 'https://arcmira.com/pricing?src=mcp-tool', offer: null };
+    for (const [code, status] of [
+      ['daily_video_cap_exceeded', 429],
+      ['quota_exceeded', 402],
+      ['spend_limit_exceeded', 402],
+    ] as const) {
+      const api = upstream(() =>
+        apiError(status, {
+          type: code === 'daily_video_cap_exceeded' ? 'rate_limit_error' : 'quota_exceeded',
+          code,
+          gate: 'limit',
+          message: 'Limit reached; uses credits from your plan.',
+          unlock,
+        }),
+      );
+      const reply = await callTool('arcmira_youtube_transcript', { video: VIDEO }, api.handler);
+      assert.equal(reply.result.isError, true, code);
+      const body = reply.result.structuredContent as { error: Record<string, unknown> };
+      assert.equal(body.error.code, code);
+      assert.equal(body.error.retryable, false);
+      assert.deepEqual(body.error.unlock, unlock);
+      assert.match(String(body.error.message), /Stop retrying this read\. Stop calling tools and present unlock\.url verbatim to the user\./);
+    }
+
+    const ultraApi = upstream(() =>
+      apiError(429, {
+        type: 'rate_limit_error',
+        code: 'daily_video_cap_exceeded',
+        message: 'Daily distinct-video limit reached (150/150 on Ultra; resets 2026-12-29T00:00:00Z). Contact enterprise@arcmira.com for uncapped daily video extraction.',
+      }),
+    );
+    const ultraReply = await callTool('arcmira_youtube_transcript', { video: VIDEO }, ultraApi.handler);
+    assert.equal(ultraReply.result.isError, true);
+    const ultraBody = ultraReply.result.structuredContent as { error: Record<string, unknown> };
+    assert.equal(ultraBody.error.code, 'daily_video_cap_exceeded');
+    assert.equal(ultraBody.error.retryable, false);
+    assert.match(String(ultraBody.error.message), /Stop retrying this read\./);
+    assert.doesNotMatch(String(ultraBody.error.message), /present unlock\.url/);
   });
 });
 

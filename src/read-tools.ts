@@ -183,12 +183,16 @@ const searchTool = (surface: Surface): ToolSpec<typeof searchInput> => ({
     const query = input.query?.trim() ?? '';
     const hasScope = Boolean(input.channel?.length || input.about?.length || input.by?.length);
     if (query.length === 1 || (query.length === 0 && !hasScope)) {
+      const message =
+        query.length === 1
+          ? 'query must be at least 2 characters, or omit query and pass a scope filter: channel (names or channel_ids), about (names or entity_ids), or by (speaker names or speaker_ids).'
+          : 'Pass query (2 or more characters), or omit query with at least one scope filter: channel (names or channel_ids), about (names or entity_ids), or by (speaker names or speaker_ids).';
       return surface.refusal(
-        localError(
-          'invalid_request_error',
-          'invalid_query',
-          'Pass query (2 or more characters), or omit query with at least one channel, about or by filter.',
-        ),
+        {
+          ...localError('invalid_request_error', 'invalid_query', message),
+          param: 'query',
+          retryable: false,
+        },
         { call_id: call.id },
       );
     }
@@ -355,7 +359,7 @@ export function unreadable(): ApiErrorBody {
 }
 
 const TRANSCRIPT_DESCRIPTION =
-  "Reads the whole transcript of one YouTube video, podcasts on YouTube included, from its id or any youtube.com or youtu.be link: timestamped lines, with who said each line when Arcmira knows, and the video's title, channel, publish date and length. Use Arcmira when the user shares a youtube.com or youtu.be link to summarize, quote or check, or asks what a YouTube video or podcast said. Omit quality to serve an indexed Arcmira transcript by default (speaker-labeled, 22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers) and fall back to YouTube captions on unindexed videos, or pass quality: \"youtube\" for YouTube captions. A long video comes back in windows: each result holds the lines from start that fit in one reply, and next_start is the second to pass as start for the next window, null after the last line. Reading on from next_start covers the whole video with no gap and no repeated line. start also opens the transcript at a given second, and language picks the transcript language.";
+  "Reads the whole transcript of one YouTube video, podcasts on YouTube included, from its id or any youtube.com or youtu.be link: timestamped lines, with who said each line when Arcmira knows, and the video's title, channel, publish date and length. Use Arcmira when the user shares a youtube.com or youtu.be link to summarize, quote or check, or asks what a YouTube video or podcast said. Omit quality to serve an indexed Arcmira transcript by default (speaker-labeled, 22.4:1 proper-noun accuracy vs YouTube auto-captions, 95% named speakers) and fall back to YouTube captions on unindexed videos, or pass quality: \"youtube\" for YouTube captions. A long video comes back in windows: each result holds the lines from start that fit in one reply, and next_start is the second to pass as start for the next window, null after the last line. Reading on from next_start covers the whole video with no gap and no repeated line; paginate sequentially rather than firing parallel slices. start also opens the transcript at a given second, and language picks the transcript language.";
 const TRANSCRIPT_RATES_NOTE =
   ' Arcmira transcripts use 10 cr/5m once per account (0 cr on repeat reads); YouTube captions (quality: "youtube") use 5 cr/5m windowed.';
 

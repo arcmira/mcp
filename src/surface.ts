@@ -150,7 +150,23 @@ const knownFields = (body: unknown, fields: readonly string[]) => {
 
 const PROGRAM_UNAVAILABLE = `When a video has no caption track, its transcript comes only from an Arcmira transcription, which this tool never starts: ${START_ARCMIRA}`;
 
-/** /mcp: the API's words and unlocks, untouched, plus where the program tool takes over. */
+/** Quota and daily-cap errors where agents must stop retrying and present unlock.url verbatim. */
+const TERMINAL_QUOTA_CODES: ReadonlySet<string> = new Set(['quota_exceeded', 'spend_limit_exceeded', 'daily_video_cap_exceeded']);
+
+function formatProgramError(error: ApiErrorBody): ApiErrorBody {
+  if (!TERMINAL_QUOTA_CODES.has(error.code)) return error;
+  const suffix =
+    error.code === 'daily_video_cap_exceeded' && !error.unlock?.url && /enterprise@arcmira\.com/i.test(error.message)
+      ? 'Stop retrying this read. Stop calling tools and share the reset time and contact details from this message with the user.'
+      : 'Stop retrying this read. Stop calling tools and present unlock.url verbatim to the user.';
+  return {
+    ...error,
+    retryable: false,
+    message: error.message.includes('Stop retrying') ? error.message : `${error.message} ${suffix}`,
+  };
+}
+
+/** /mcp: the API's words and unlocks, with terminal stop-retry directives on quota/cap gates, plus where the program tool takes over. */
 export const PROGRAM_SURFACE: Surface = {
   transcript: {
     unavailable: PROGRAM_UNAVAILABLE,
@@ -160,9 +176,9 @@ export const PROGRAM_SURFACE: Surface = {
   },
   note: (text) => text || undefined,
   link: (url) => url || undefined,
-  error: (error) => error,
+  error: formatProgramError,
   known: (body) => record(body),
-  refusal: errorResult,
+  refusal: (error, details) => errorResult(formatProgramError(error), details),
   searchMeta: ({ window, as_of, note, suggested_monitor, search_index, freshness, unlock, access }) => ({
     window,
     as_of,
@@ -201,6 +217,12 @@ function appsMessage(error: ApiErrorBody & { details?: unknown }, details: Recor
   }
   if (error.code === 'on_demand_paused') return USAGE_PAUSED;
   if (error.code === 'member_limit') return MEMBER_LIMIT;
+  if (error.code === 'daily_video_cap_exceeded') {
+    const resets = day(record(record(error.details)?.limit)?.resets_at);
+    return resets
+      ? `This account has reached its daily distinct-video limit (resets ${resets}). Search and videos already read today stay open. Review account limits at ${ACCOUNT_LINKS.dashboard}`
+      : `This account has reached its daily distinct-video limit. Search and videos already read today stay open. Review account limits at ${ACCOUNT_LINKS.dashboard}`;
+  }
   if (error.type === 'quota_exceeded' || error.code === 'quota_exceeded' || error.code === 'spend_limit_exceeded' || error.code === 'fair_use_cap') {
     const resets = day(record(record(error.details)?.limit)?.resets_at);
     return resets
@@ -277,7 +299,12 @@ function appsError(error: ApiErrorBody, details: Record<string, unknown> = {}): 
     Object.entries(pick(error as unknown as Record<string, unknown>, APPS_ERROR_FIELDS)).filter(([, value]) => typeof value !== 'string' || plain(value)),
   );
   const code = APPS_CODES[error.code] ?? plain(error.code) ?? 'not_available';
-  return { ...kept, code, message: appsMessage(error, details) } as ApiErrorBody;
+  return {
+    ...kept,
+    code,
+    ...(TERMINAL_QUOTA_CODES.has(error.code) || error.retryable === false ? { retryable: false } : {}),
+    message: appsMessage(error, details),
+  } as ApiErrorBody;
 }
 
 /** The answer's dates, said plainly when the account's results stop before today. */

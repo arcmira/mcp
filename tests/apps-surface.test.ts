@@ -49,6 +49,17 @@ const REFUSALS: Record<string, Refusal> = {
     },
   },
   quota: { status: 402, error: { type: 'quota_exceeded', code: 'quota_exceeded', gate: 'rows', unlock: pro, details: { limit: { kind: 'plan_credits', used: 1000, limit: 1000 } }, message: 'This account has used its 1,000 plan credits this month. Open unlock.url to start a 7-day Pro trial.' } },
+  daily_video_cap: {
+    status: 429,
+    error: {
+      type: 'rate_limit_error',
+      code: 'daily_video_cap_exceeded',
+      gate: 'daily_video_cap',
+      unlock: pro,
+      details: { limit: { used: 10, limit: 10, resets_at: '2026-12-29T00:00:00Z' } },
+      message: 'Daily distinct-video limit reached (10/10 on Free; resets 2026-12-29T00:00:00Z); search and today\'s videos stay open. Open unlock.url for Pro (30 videos/day, 20,000 credits/mo from the plan).',
+    },
+  },
   member_limit: { status: 402, error: { type: 'quota_exceeded', code: 'member_limit', gate: 'rows', message: "The included credits are used and this person's $20 monthly on-demand limit is reached; both reset on 2026-12-01. An admin raises the limit on the Team page at https://arcmira.com/dashboard/members." } },
   on_demand_paused: { status: 402, error: { type: 'quota_exceeded', code: 'on_demand_paused', gate: 'rows', message: 'On-demand usage is paused because a payment for an on-demand invoice was declined. Update your card at https://arcmira.com/dashboard/billing.' } },
   spend_limit: { status: 402, error: { type: 'quota_exceeded', code: 'spend_limit_exceeded', gate: 'rows', details: { limit: { resets_at: '2026-12-01T00:00:00Z' } }, message: 'Monthly on-demand spend limit reached. Raise it at https://arcmira.com/dashboard/spending.' } },
@@ -192,6 +203,14 @@ describe('/mcp/apps names no plan, price or offer', () => {
     assert.equal(
       (await error('quota')).message,
       'This account has reached its current credit or usage limit. Check credit balance and usage settings at https://arcmira.com/dashboard/spending',
+    );
+    const dailyCap = (await error('daily_video_cap')) as { code: string; message: string; retryable?: boolean; unlock?: unknown };
+    assert.equal(dailyCap.code, 'daily_video_cap_exceeded');
+    assert.equal(dailyCap.retryable, false);
+    assert.equal(dailyCap.unlock, undefined);
+    assert.equal(
+      dailyCap.message,
+      'This account has reached its daily distinct-video limit (resets 2026-12-29). Search and videos already read today stay open. Review account limits at https://arcmira.com/dashboard',
     );
     assert.equal(
       (await error('spend_limit')).message,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.30: search date aliases, structured timeout guidance and daily video cap parity
+
+- Accepted `published_after` and `published_before` as date aliases on `arcmira.search()`, matching `after`/`before` validation and rejecting unequal pairs before any API call.
+- Clarified recovery guidance for `arcmira.search()` `limit > 20` (`allowed: "1..20"`), direct `arcmira_youtube_search` `invalid_query` scope filters (`channel`/`channel_ids`, `about`/`entity_ids`, `by`/`speaker_ids`), and `arcmira.episodes()` returning top-level `episodes[]` (not `videos`), including a sandbox `TypeError` hint without changing the wire contract.
+- Shaped 30-second Code Mode timeouts with structured recovery fields (`code: "timeout"`, `retryable: true`, `details`) and added non-fatal soft budget warnings and transcript `rate_limited` guidance to cap transcript fetches to 2-3 videos per call and paginate long transcripts sequentially with `max_chars` and `next_start`.
+- Handled `daily_video_cap_exceeded` alongside `quota_exceeded` and `spend_limit_exceeded` with `retryable: false` and stop-retry directives on `/mcp`, plus factual plan-free handling on `/mcp/apps`.
+
 ## 0.10.29: default-Arcmira transcripts, inline execute reference, validation and updated credit rates
 
 - Switched transcript quality to `arcmira` (default on indexed videos) vs `youtube` captions and search `source` to `arcmira`, adding optional `quality` to `arcmira_youtube_transcript` while accepting legacy `premium`, `captions` and `arcmira_premium` aliases.

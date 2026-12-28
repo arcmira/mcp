@@ -150,16 +150,16 @@ function bound(value, param) {
   return value;
 }
 
-function dateWindow(after, before) {
-  const afterBound = bound(after, 'after');
-  const beforeBound = bound(before, 'before');
+function dateWindow(after, before, afterParam = 'after', beforeParam = 'before') {
+  const afterBound = bound(after, afterParam);
+  const beforeBound = bound(before, beforeParam);
   if (afterBound !== undefined && beforeBound !== undefined) {
     const aMs = Date.parse(afterBound);
     const bMs = Date.parse(beforeBound);
     if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs >= bMs) {
-      throw preflightError(`after (${afterBound}) must be earlier than before (${beforeBound}); date windows are half-open [after, before).`, 'invalid_date', {
-        param: 'after',
-        received: { after: afterBound, before: beforeBound },
+      throw preflightError(`${afterParam} (${afterBound}) must be earlier than ${beforeParam} (${beforeBound}); date windows are half-open [after, before).`, 'invalid_date', {
+        param: afterParam,
+        received: { [afterParam]: afterBound, [beforeParam]: beforeBound },
         allowed: 'after < before (ISO dates)',
         example: '{ after: "2026-08-01", before: "2026-09-01" }',
       });
@@ -198,6 +198,11 @@ const MAX_WAIT_SECONDS = 22;
 /** With less left than this, a pending Arcmira transcript read returns instead of sleeping for one more read. */
 const MIN_LAST_WAIT_MS = 5_000;
 const TERMINAL = new Set(['failed', 'refunded']);
+const TERMINAL_QUOTA_CODES = new Set(['quota_exceeded', 'spend_limit_exceeded', 'daily_video_cap_exceeded']);
+/** Soft budget thresholds for transcript loops so agents receive non-fatal guidance before hitting the 30s limit or rate limits. */
+const SOFT_TRANSCRIPT_VIDEO_CAP = 3;
+const SOFT_TRANSCRIPT_PARALLEL_CAP = 3;
+const SOFT_TRANSCRIPT_ELAPSED_MS = 20_000;
 const FAILED_NOTE = 'The Arcmira transcript was not produced; job.error or last_attempt.error says why. arcmira.transcript(video, { quality: "arcmira", retry: true }) in arcmira_execute_write starts a new transcription and uses credits again; send it only when the user asks for another attempt.';
 const RETIRED_TRANSCRIPT = 'arcmira.prepare and arcmira.wait are gone: arcmira.transcript(video, { quality: "arcmira" }) returns the lines. When the video is not indexed yet, that read runs in arcmira_execute_write and uses credits from the account\'s plan, then its on-demand budget.';
 
@@ -295,8 +300,12 @@ function monitorFields(method, value, allowed) {
  */
 export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCalls = 40, now = () => new Date(), sleep = (ms) => new Promise((done) => setTimeout(done, ms)), onCall, access = 'read', idempotencyKey = () => crypto.randomUUID() }) {
   const root = base.replace(/\/$/, '');
-  const waitUntil = now().getTime() + MAX_WAIT_SECONDS * 1000;
+  const startedAt = now().getTime();
+  const waitUntil = startedAt + MAX_WAIT_SECONDS * 1000;
   const meter = { calls: 0, rate_limit: null, api_build: null, notes: [] };
+  const transcriptVideos = new Set();
+  let transcriptInFlight = 0;
+  let transcriptPeakInFlight = 0;
 
   /**
    * Records what the API said about a read, whatever the program returns: the note of a 2xx or error body and any
@@ -350,14 +359,24 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
     if (res.ok && body) return { body, headers: res.headers };
     const err = body?.error ?? {};
     const code = err.code ?? 'http_error';
-    const message = code === 'quota_exceeded' || code === 'spend_limit_exceeded'
-      ? `${err.message ?? `HTTP ${res.status}`} Stop retrying this read. Stop calling tools and present unlock.url verbatim to the user.`
-      : err.message ?? `HTTP ${res.status}`;
+    const rawMessage = err.message ?? `HTTP ${res.status}`;
+    const isTerminalQuota = TERMINAL_QUOTA_CODES.has(code);
+    let message = rawMessage;
+    if (isTerminalQuota && !rawMessage.includes('Stop retrying')) {
+      const stopDirective =
+        code === 'daily_video_cap_exceeded' && !err.unlock?.url && /enterprise@arcmira\.com/i.test(rawMessage)
+          ? 'Stop retrying this read. Stop calling tools and share the reset time and contact details from this message with the user.'
+          : 'Stop retrying this read. Stop calling tools and present unlock.url verbatim to the user.';
+      message = `${rawMessage} ${stopDirective}`;
+    } else if (code === 'rate_limited' && path.startsWith('/v1/transcripts/') && !rawMessage.includes('next_start')) {
+      message = `${rawMessage} Cap transcript fetches to <=2-3 videos per call; for long transcripts paginate sequentially with max_chars (e.g. 10000) and next_start instead of firing parallel slices.`;
+    }
     throw new ArcmiraError(message, code, {
       status: res.status,
       unlock: err.unlock,
       gate: err.gate,
       param: err.param,
+      ...(isTerminalQuota ? { retryable: false } : typeof err.retryable === 'boolean' ? { retryable: err.retryable } : {}),
       retry_after_seconds: err.retry_after_seconds,
       retry_after: res.headers.get('retry-after'),
       doc_url: err.doc_url,
@@ -433,7 +452,7 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
       return { query: body.query, context: body.context, confidence: body.confidence, best: body.best, suggested: body.suggested, ask: body.ask, candidates: body.candidates, note };
     },
     async search(options) {
-      const searchSignature = 'arcmira.search({ query?, channelIds?, channel?, about?, entityIds?, speakerIds?, kind?, after?, before?, source?, limit? })';
+      const searchSignature = 'arcmira.search({ query?, channelIds?, channel?, about?, entityIds?, speakerIds?, kind?, after?, before?, published_after?, published_before?, source?, limit? })';
       if (options !== null && typeof options === 'object' && !Array.isArray(options)) {
         const keys = Object.keys(options);
         const videoKey = keys.find((key) => ['video', 'videoId', 'videoUrl'].includes(key));
@@ -444,7 +463,7 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
             {
               param: videoKey,
               received: options[videoKey],
-              allowed: ['query', 'channelIds', 'channel', 'about', 'entityIds', 'speakerIds', 'kind', 'after', 'before', 'source', 'limit'],
+              allowed: ['query', 'channelIds', 'channel', 'about', 'entityIds', 'speakerIds', 'kind', 'after', 'before', 'published_after', 'published_before', 'source', 'limit'],
               example: 'arcmira.transcript("dQw4w9WgXcQ", { max_chars: 10000 })',
             },
           );
@@ -457,13 +476,13 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
             {
               param: rangeKey,
               received: options[rangeKey],
-              allowed: ['after', 'before'],
+              allowed: ['after', 'before', 'published_after', 'published_before'],
               example: 'arcmira.search({ query: "AI agents", after: arcmira.daysAgo(30) })',
             },
           );
         }
       }
-      const { query, channelIds, channel, about, entityIds, speakerIds, kind, after, before, source, limit = 5 } = needOptions('search', options, searchSignature);
+      const { query, channelIds, channel, about, entityIds, speakerIds, kind, after, before, published_after, published_before, source, limit = 5 } = needOptions('search', options, searchSignature);
       if (query !== undefined && typeof query !== 'string') {
         throw preflightError('search query must be a string of 2 or more characters, or omit it with a channelIds, about, entityIds or speakerIds filter', 'invalid_query', {
           param: 'query',
@@ -505,8 +524,47 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
           example: 'arcmira.search({ query: "AI agents", source: "arcmira" })',
         });
       }
+      if (typeof limit === 'number' && Number.isInteger(limit) && limit > 20) {
+        throw preflightError(
+          `limit must be an integer from 1 to 20, got ${limit}. Rerun with limit: 20 (the maximum per search call), or narrow with after/before or filters.`,
+          'invalid_request',
+          {
+            param: 'limit',
+            received: limit,
+            allowed: '1..20',
+            example: 'arcmira.search({ query: "AI agents", limit: 20 })',
+          },
+        );
+      }
       needIntRange(limit, 'limit', 1, 20, 'arcmira.search({ query: "AI agents", limit: 10 })');
-      const window = dateWindow(after, before);
+      const hasAfter = after !== undefined && after !== null && after !== '';
+      const hasPublishedAfter = published_after !== undefined && published_after !== null && published_after !== '';
+      if (hasAfter && hasPublishedAfter && after !== published_after) {
+        throw preflightError('after and published_after must match when both are provided.', 'invalid_request', {
+          param: 'after',
+          received: { after, published_after },
+          allowed: 'pass after or published_after (YYYY-MM-DD)',
+          example: 'arcmira.search({ query: "AI agents", after: "2026-08-01" })',
+        });
+      }
+      const hasBefore = before !== undefined && before !== null && before !== '';
+      const hasPublishedBefore = published_before !== undefined && published_before !== null && published_before !== '';
+      if (hasBefore && hasPublishedBefore && before !== published_before) {
+        throw preflightError('before and published_before must match when both are provided.', 'invalid_request', {
+          param: 'before',
+          received: { before, published_before },
+          allowed: 'pass before or published_before (YYYY-MM-DD)',
+          example: 'arcmira.search({ query: "AI agents", before: "2026-09-01" })',
+        });
+      }
+      const effectiveAfter = hasAfter ? after : published_after;
+      const effectiveBefore = hasBefore ? before : published_before;
+      const window = dateWindow(
+        effectiveAfter,
+        effectiveBefore,
+        hasAfter ? 'after' : 'published_after',
+        hasBefore ? 'before' : 'published_before',
+      );
       return get('/v1/search', {
         q: q || undefined,
         channel_ids,
@@ -710,25 +768,47 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
       }
       const id = videoIdOf(named ? (videoOpt ?? videoId) : video);
       const query = { quality: normalizedQuality, language, timestamps: timestamps === false ? 'false' : undefined, start, end, max_chars, fields };
+      transcriptVideos.add(id);
+      transcriptInFlight += 1;
+      if (transcriptInFlight > transcriptPeakInFlight) transcriptPeakInFlight = transcriptInFlight;
       // retry transcribes again after a failure; only the first read sends it, so a job that fails mid-wait is not charged twice.
       let retrying = retry === true;
       let charge;
-      for (;;) {
-        const { body, headers } = await call(`/v1/transcripts/${id}`, retrying ? { ...query, retry: 'true' } : query);
-        retrying = false;
-        if (normalizedQuality !== 'arcmira') return body;
-        const failed = TERMINAL.has(body.state) ? body.state : TERMINAL.has(body.job?.state) ? body.job.state : null;
-        if (failed) return { ...body, state: failed, note: FAILED_NOTE };
-        charge = body.job?.charge ?? charge;
-        if (body.state !== 'pending') return charge && !body.charge ? { ...body, charge } : body;
-        const remaining = waitUntil - now().getTime();
-        if (remaining < MIN_LAST_WAIT_MS) {
-          const eta = Number.isFinite(body.job?.eta_seconds) ? body.job.eta_seconds : undefined;
-          const left = eta === undefined ? '' : `, about ${Math.max(1, Math.round(eta / 60))} min left`;
-          return { ...body, eta_seconds: eta, note: `Still transcribing${left}. The same read returns the lines once ready and never uses credits twice.` };
+      try {
+        for (;;) {
+          const { body, headers } = await call(`/v1/transcripts/${id}`, retrying ? { ...query, retry: 'true' } : query);
+          retrying = false;
+          if (transcriptVideos.size > SOFT_TRANSCRIPT_VIDEO_CAP) {
+            remember('/v1/transcripts', {
+              note: 'Soft budget warning: this program fetched transcripts for more than 3 videos. Cap transcript fetches to <=2-3 videos per call to stay under the 30s Code Mode limit.',
+            });
+          }
+          if (transcriptPeakInFlight > SOFT_TRANSCRIPT_PARALLEL_CAP) {
+            remember('/v1/transcripts', {
+              note: 'Soft budget warning: multiple parallel transcript slices ran at once. For long transcripts, paginate sequentially with max_chars (e.g. 10000) and pagination.next_start instead of firing parallel slices.',
+            });
+          }
+          if (transcriptVideos.size >= 2 && now().getTime() - startedAt >= SOFT_TRANSCRIPT_ELAPSED_MS) {
+            remember('/v1/transcripts', {
+              note: 'Soft budget warning: approaching the 30s Code Mode limit across multiple transcript fetches. Return partial progress now and split remaining videos into <=2-3 videos per call.',
+            });
+          }
+          if (normalizedQuality !== 'arcmira') return body;
+          const failed = TERMINAL.has(body.state) ? body.state : TERMINAL.has(body.job?.state) ? body.job.state : null;
+          if (failed) return { ...body, state: failed, note: FAILED_NOTE };
+          charge = body.job?.charge ?? charge;
+          if (body.state !== 'pending') return charge && !body.charge ? { ...body, charge } : body;
+          const remaining = waitUntil - now().getTime();
+          if (remaining < MIN_LAST_WAIT_MS) {
+            const eta = Number.isFinite(body.job?.eta_seconds) ? body.job.eta_seconds : undefined;
+            const left = eta === undefined ? '' : `, about ${Math.max(1, Math.round(eta / 60))} min left`;
+            return { ...body, eta_seconds: eta, note: `Still transcribing${left}. The same read returns the lines once ready and never uses credits twice.` };
+          }
+          const poll = Number(headers.get('retry-after') ?? body.job?.next_poll_seconds);
+          await sleep(Math.min((Number.isFinite(poll) ? Math.max(1, poll) : 10) * 1000, remaining));
         }
-        const poll = Number(headers.get('retry-after') ?? body.job?.next_poll_seconds);
-        await sleep(Math.min((Number.isFinite(poll) ? Math.max(1, poll) : 10) * 1000, remaining));
+      } finally {
+        transcriptInFlight -= 1;
       }
     },
     async occurrences(options) {

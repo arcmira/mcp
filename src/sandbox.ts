@@ -197,7 +197,13 @@ export default {
     } catch (error) {
       const e = error instanceof Error ? error : new Error(String(error));
       const { name, message, code, status, unlock, gate, param, received, allowed, example, retryable, details, retry_after_seconds, retry_after, doc_url, request_id, quote, limit } = e;
-      return finish({ ok: false, error: { name, code: code ?? (name === 'SyntaxError' ? 'syntax_error' : 'program_error'), message: name === 'SyntaxError' ? message + '. ' + '${SYNTAX_ERROR_HINT}' : message, status, unlock, gate, param, received, allowed, example, retryable, details, retry_after_seconds, retry_after, doc_url, request_id, quote, limit }, api_notes: said.notes, lines, logs_truncated, outcome_uncertain: false, ...meter });
+      const episodesTypeHint =
+        name === 'TypeError' && routes.some((route) => /^GET \\/v1\\/channels\\/[^/]+\\/videos$/.test(route))
+          ? ' Hint: arcmira.episodes(channelId) returns { episodes: [...], next_cursor, has_more }; read .episodes, not .videos.'
+          : '';
+      const baseMessage = name === 'SyntaxError' ? message + '. ' + '${SYNTAX_ERROR_HINT}' : message;
+      const finalMessage = episodesTypeHint ? baseMessage + (baseMessage.endsWith('.') ? '' : '.') + episodesTypeHint : baseMessage;
+      return finish({ ok: false, error: { name, code: code ?? (name === 'SyntaxError' ? 'syntax_error' : 'program_error'), message: finalMessage, status, unlock, gate, param, received, allowed, example, retryable, details, retry_after_seconds, retry_after, doc_url, request_id, quote, limit }, api_notes: said.notes, lines, logs_truncated, outcome_uncertain: false, ...meter });
     }
   },
 };`;
@@ -272,10 +278,10 @@ function routesOf(header: string | null): string[] {
   }
 }
 
-function unknownOutcome(name: string, code: string, message: string): Execution {
+function unknownOutcome(name: string, code: string, message: string, extra: Record<string, unknown> = {}): Execution {
   return {
     ok: false,
-    error: { name, code, message },
+    error: { name, code, message, ...extra },
     lines: [],
     logs_truncated: false,
     outcome_uncertain: true,
@@ -287,9 +293,21 @@ function unknownOutcome(name: string, code: string, message: string): Execution 
 
 /** What a program that ran past 30 seconds reads. A read program cannot have started an on-demand Arcmira transcription or changed a monitor. */
 const TIMEOUT_MESSAGES: Readonly<Record<Access, string>> = {
-  read: 'The program exceeded 30 seconds. Its call count and final outcome are unknown. Requests may still finish and count toward usage. Retry with a smaller program: cap sequential transcript fetches to 3 videos per program, or use arcmira.search and transcript max_chars pagination.',
+  read: 'Hit the 30s Code Mode limit (30 seconds). Its call count and final outcome are unknown. Requests may still finish and count toward usage. Split into <=2-3 videos per call (cap sequential transcript fetches to 3 videos per program) or use arcmira.search and transcript max_chars pagination (e.g. max_chars: 10000 with next_start sequentially, not parallel slices).',
   write:
-    'The program exceeded 30 seconds. Its call count and final outcome are unknown. Requests may still finish and count toward usage; an Arcmira transcription or monitor change it started may have gone through. Retry with a smaller program: cap sequential transcript fetches to 3 videos per program, or use arcmira.search and transcript max_chars pagination. A repeated Arcmira transcript read never uses credits twice. Check arcmira.monitors.list() before repeating a monitor change.',
+    'Hit the 30s Code Mode limit (30 seconds). Its call count and final outcome are unknown. Requests may still finish and count toward usage; an Arcmira transcription or monitor change it started may have gone through. Split into <=2-3 videos per call (cap sequential transcript fetches to 3 videos per program) or use arcmira.search and transcript max_chars pagination (e.g. max_chars: 10000 with next_start sequentially, not parallel slices). A repeated Arcmira transcript read never uses credits twice. Check arcmira.monitors.list() before repeating a monitor change.',
+};
+
+const TIMEOUT_ERROR_EXTRA: Readonly<Record<string, unknown>> = {
+  retryable: true,
+  example: 'arcmira.transcript(videoId, { max_chars: 10000 })',
+  details: {
+    code: 'timeout',
+    timeout_ms: TIME_LIMIT_MS,
+    recommended_max_videos: 3,
+    pagination_hint: 'Paginate long transcripts sequentially with max_chars (e.g. 10000) and pagination.next_start instead of firing parallel slices.',
+    retryable: true,
+  },
 };
 
 export async function runProgram(host: SandboxHost, code: string): Promise<Execution> {
@@ -312,7 +330,7 @@ export async function runProgram(host: SandboxHost, code: string): Promise<Execu
       timer = setTimeout(
         () =>
           resolve(
-            unknownOutcome('TimeoutError', 'timeout', TIMEOUT_MESSAGES[host.access === 'write' ? 'write' : 'read']),
+            unknownOutcome('TimeoutError', 'timeout', TIMEOUT_MESSAGES[host.access === 'write' ? 'write' : 'read'], TIMEOUT_ERROR_EXTRA),
           ),
         TIME_LIMIT_MS,
       );

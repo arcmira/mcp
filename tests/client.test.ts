@@ -423,12 +423,182 @@ describe('the sandbox client', () => {
     assert.equal(urls.length, 0, 'invalid parameters never trigger an upstream HTTP call');
   });
 
-  it('quota and spend-limit errors preserve fields and tell the agent to stop retrying', async () => {
-    for (const code of ['quota_exceeded', 'spend_limit_exceeded']) {
-      const { fetch } = recording({ error: { code, message: 'The read is blocked.', gate: 'budget', unlock: { tier: 'pro', url: 'https://arcmira.com/unlock' }, details: { limit: { available: 0 }, quote: { amount: 12 } } } }, { status: 402 });
+  it('search accepts published_after and published_before aliases, validates them like after/before, and rejects conflicting pairs', async () => {
+    const validCases: Array<{ name: string; input: Record<string, unknown>; expectedAfter: string | null; expectedBefore: string | null }> = [
+      { name: 'published_after only', input: { query: 'AI agents', published_after: '2026-08-01' }, expectedAfter: '2026-08-01', expectedBefore: null },
+      { name: 'published_before only', input: { query: 'AI agents', published_before: '2026-09-01' }, expectedAfter: null, expectedBefore: '2026-09-01' },
+      { name: 'both published_* aliases', input: { query: 'AI agents', published_after: '2026-08-01', published_before: '2026-09-01' }, expectedAfter: '2026-08-01', expectedBefore: '2026-09-01' },
+      { name: 'matching after and published_after', input: { query: 'AI agents', after: '2026-08-01', published_after: '2026-08-01' }, expectedAfter: '2026-08-01', expectedBefore: null },
+      { name: 'matching before and published_before', input: { query: 'AI agents', before: '2026-09-01', published_before: '2026-09-01' }, expectedAfter: null, expectedBefore: '2026-09-01' },
+    ];
+    for (const tc of validCases) {
+      const { urls, fetch } = recording({ chunks: [] });
       const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
-      await assert.rejects(arcmira.transcript('dQw4w9WgXcQ'), (e: Error & { code: string; unlock: unknown; gate: string; limit: unknown; quote: unknown }) => Boolean(e.code === code && /Stop retrying/.test(e.message) && /Stop calling tools/.test(e.message) && /unlock\.url verbatim/.test(e.message) && e.gate === 'budget' && e.unlock && e.limit && e.quote));
+      await arcmira.search(tc.input);
+      assert.equal(urls.length, 1, tc.name);
+      assert.equal(urls[0]!.searchParams.get('after'), tc.expectedAfter, tc.name);
+      assert.equal(urls[0]!.searchParams.get('before'), tc.expectedBefore, tc.name);
+      assert.equal(urls[0]!.searchParams.get('published_after'), null, tc.name);
+      assert.equal(urls[0]!.searchParams.get('published_before'), null, tc.name);
     }
+
+    const errorCases: Array<{ name: string; input: Record<string, unknown>; code: string; param: string }> = [
+      { name: 'conflicting after and published_after', input: { query: 'AI agents', after: '2026-08-01', published_after: '2026-08-05' }, code: 'invalid_request', param: 'after' },
+      { name: 'conflicting before and published_before', input: { query: 'AI agents', before: '2026-09-01', published_before: '2026-09-10' }, code: 'invalid_request', param: 'before' },
+      { name: 'invalid published_after date', input: { query: 'AI agents', published_after: '2026-02-30' }, code: 'invalid_date', param: 'published_after' },
+      { name: 'invalid published_before format', input: { query: 'AI agents', published_before: 'last week' }, code: 'invalid_date', param: 'published_before' },
+      { name: 'inverted published_after/published_before window', input: { query: 'AI agents', published_after: '2026-09-01', published_before: '2026-08-01' }, code: 'invalid_date', param: 'published_after' },
+    ];
+    for (const tc of errorCases) {
+      const { urls, fetch } = recording({ chunks: [] });
+      const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+      await assert.rejects(
+        arcmira.search(tc.input),
+        (e: Error & { code: string; param?: string; retryable?: boolean }) => e.code === tc.code && e.param === tc.param && e.retryable === false,
+        tc.name,
+      );
+      assert.equal(urls.length, 0, `${tc.name} makes no upstream request`);
+    }
+  });
+
+  it('search limit > 20 gives a crisp self-correcting recovery hint and retry with limit 20 succeeds', async () => {
+    const { urls, fetch } = recording({ chunks: [] });
+    const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+    await assert.rejects(
+      arcmira.search({ query: 'AI agents', limit: 30 }),
+      (e: Error & { code: string; param?: string; received?: unknown; allowed?: unknown; example?: string; retryable?: boolean }) => {
+        assert.equal(e.code, 'invalid_request');
+        assert.equal(e.param, 'limit');
+        assert.equal(e.received, 30);
+        assert.equal(e.allowed, '1..20');
+        assert.equal(e.retryable, false);
+        assert.match(e.message, /Rerun with limit: 20/);
+        assert.match(String(e.example), /limit: 20/);
+        return true;
+      },
+    );
+    assert.equal(urls.length, 0);
+    await arcmira.search({ query: 'AI agents', limit: 20 });
+    assert.equal(urls.length, 1);
+    assert.equal(urls[0]!.searchParams.get('limit'), '20');
+  });
+
+  it('quota, spend-limit and daily_video_cap_exceeded errors preserve fields, set retryable: false, and append stop-retry guidance', async () => {
+    for (const code of ['quota_exceeded', 'spend_limit_exceeded', 'daily_video_cap_exceeded']) {
+      const { fetch } = recording({ error: { code, message: 'The read is blocked.', gate: 'budget', unlock: { tier: 'pro', url: 'https://arcmira.com/unlock' }, details: { limit: { available: 0 }, quote: { amount: 12 } } } }, { status: code === 'daily_video_cap_exceeded' ? 429 : 402 });
+      const { arcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch });
+      await assert.rejects(
+        arcmira.transcript('dQw4w9WgXcQ'),
+        (e: Error & { code: string; retryable?: boolean; unlock: unknown; gate: string; limit: unknown; quote: unknown }) =>
+          Boolean(
+            e.code === code &&
+              e.retryable === false &&
+              /Stop retrying this read\./.test(e.message) &&
+              /Stop calling tools and present unlock\.url verbatim to the user\./.test(e.message) &&
+              e.gate === 'budget' &&
+              e.unlock &&
+              e.limit &&
+              e.quote,
+          ),
+      );
+    }
+
+    // Ultra daily cap omits unlock and includes enterprise contact details; avoid asking for a missing unlock.url.
+    const { fetch: ultraFetch } = recording(
+      {
+        error: {
+          code: 'daily_video_cap_exceeded',
+          message: 'Daily distinct-video limit reached (150/150 on Ultra; resets 2026-12-29T00:00:00Z); search and today\'s videos stay open. Contact enterprise@arcmira.com for uncapped daily video extraction.',
+          gate: 'daily_video_cap',
+        },
+      },
+      { status: 429 },
+    );
+    const { arcmira: ultraArcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch: ultraFetch });
+    await assert.rejects(
+      ultraArcmira.transcript('dQw4w9WgXcQ'),
+      (e: Error & { code: string; retryable?: boolean }) =>
+        e.code === 'daily_video_cap_exceeded' &&
+        e.retryable === false &&
+        /Stop retrying this read\./.test(e.message) &&
+        !/present unlock\.url/.test(e.message),
+    );
+
+    // Does not double-append when the upstream message already contains a stop-retrying directive.
+    const { fetch: preformatted } = recording(
+      {
+        error: {
+          code: 'daily_video_cap_exceeded',
+          message: 'Daily limit reached. Stop retrying this read. Stop calling tools and present unlock.url verbatim to the user.',
+          unlock: { tier: 'pro', url: 'https://arcmira.com/unlock' },
+        },
+      },
+      { status: 429 },
+    );
+    const { arcmira: preArcmira } = mod.createArcmira({ base: 'https://api.arcmira.com', fetch: preformatted });
+    await assert.rejects(
+      preArcmira.transcript('dQw4w9WgXcQ'),
+      (e: Error & { code: string; retryable?: boolean }) =>
+        e.code === 'daily_video_cap_exceeded' && e.retryable === false && e.message.split('Stop retrying').length === 2,
+    );
+  });
+
+  it('transcript rate_limited appends sequential max_chars/next_start guidance and multi-video or parallel bursts emit soft budget warnings', async () => {
+    const { arcmira: rateLimited } = mod.createArcmira({
+      base: 'https://api.arcmira.com',
+      fetch: async () => Response.json({ error: { code: 'rate_limited', message: 'Too many requests.' } }, { status: 429, headers: { 'retry-after': '5' } }),
+    });
+    await assert.rejects(
+      rateLimited.transcript('dQw4w9WgXcQ', { start: 0, end: 60 }),
+      (e: Error & { code: string; retry_after?: string }) =>
+        e.code === 'rate_limited' && e.retry_after === '5' && /<=2-3 videos per call/.test(e.message) && /max_chars/.test(e.message) && /next_start/.test(e.message),
+    );
+
+    // 4 distinct videos triggers one soft budget warning in meter.notes without altering transcript return shape.
+    const { arcmira: batchClient, meter: batchMeter } = mod.createArcmira({
+      base: 'https://api.arcmira.com',
+      fetch: async () => Response.json({ state: 'ready', lines: [] }),
+    }) as unknown as { arcmira: Arcmira; meter: { notes: Array<{ path: string; note?: string }> } };
+    for (const id of ['vid00000001', 'vid00000002', 'vid00000003']) {
+      assert.deepEqual(await batchClient.transcript(id), { state: 'ready', lines: [] });
+    }
+    assert.equal(batchMeter.notes.length, 0, '3 or fewer videos emit no soft budget warning');
+    assert.deepEqual(await batchClient.transcript('vid00000004'), { state: 'ready', lines: [] });
+    assert.equal(batchMeter.notes.length, 1);
+    assert.match(batchMeter.notes[0]!.note ?? '', /<=2-3 videos per call/);
+
+    // 4+ parallel transcript slices emit a sequential pagination soft warning.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let inFlight = 0;
+    const { arcmira: parallelClient, meter: parallelMeter } = mod.createArcmira({
+      base: 'https://api.arcmira.com',
+      fetch: async () => {
+        inFlight += 1;
+        if (inFlight === 4) release();
+        await gate;
+        return Response.json({ state: 'ready', lines: [] });
+      },
+    }) as unknown as { arcmira: Arcmira; meter: { notes: Array<{ path: string; note?: string }> } };
+    await Promise.all([0, 60, 120, 180].map((start) => parallelClient.transcript('dQw4w9WgXcQ', { start, end: start + 60 })));
+    assert.ok(parallelMeter.notes.some((n) => /paginate sequentially with max_chars/.test(n.note ?? '')));
+
+    // Approaching 30s across 2+ videos emits a soft wall-time budget warning.
+    let nowMs = Date.parse('2026-10-01T00:00:00Z');
+    const { arcmira: slowClient, meter: slowMeter } = mod.createArcmira({
+      base: 'https://api.arcmira.com',
+      now: () => new Date(nowMs),
+      fetch: async () => {
+        nowMs += 11_000;
+        return Response.json({ state: 'ready', lines: [] });
+      },
+    }) as unknown as { arcmira: Arcmira; meter: { notes: Array<{ path: string; note?: string }> } };
+    await slowClient.transcript('vid00000001');
+    assert.equal(slowMeter.notes.length, 0);
+    await slowClient.transcript('vid00000002');
+    assert.ok(slowMeter.notes.some((n) => /approaching the 30s Code Mode limit/.test(n.note ?? '')));
   });
 
   it('normalizes canonical and legacy transcript quality and search source aliases, and omits quality when not passed', async () => {
