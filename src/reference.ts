@@ -314,69 +314,80 @@ function methodText(m: MethodDoc): string {
   return [`${m.signature}   -> ${m.returns}${m.access === 'write' ? WRITE_MARK : ''}`, ...m.notes.map((n) => `   ${n}`)].join('\n');
 }
 
-const METHOD_ENTRIES = METHODS.map((method) => ({
-  method,
-  full: methodText(method),
-  signature: `${method.signature}   -> ${method.returns}${method.access === 'write' ? WRITE_MARK : ''}`,
-  haystack: `${method.name} ${method.signature}`.toLowerCase(),
-}));
+interface ReferenceIndex {
+  methods: Array<{ method: MethodDoc; full: string; signature: string; haystack: string }>;
+  examples: Array<{ example: (typeof EXAMPLES)[number]; haystack: string }>;
+  head: string;
+  tail: string;
+  allMethods: string;
+  allExamples: string;
+  full: string;
+}
 
-const EXAMPLE_ENTRIES = EXAMPLES.map((example) => ({
-  example,
-  haystack: `${example.title} ${example.code}`.toLowerCase(),
-}));
+let refIndex: ReferenceIndex | null = null;
 
-const REFERENCE_HEAD = [
-  'arcmira client (JavaScript). Every method is async and returns parsed JSON. Your program is the body of an async function with arcmira and ArcmiraError in scope: use await, console.log for progress, and return one compact value with only the fields the answer needs. The result also carries api_notes: the note and any suggested_monitor the API answered each read with, whatever the program returns. arcmira_execute_read runs every method except those marked arcmira_execute_write only; arcmira_execute_write runs them all. arcmira_execute_read only reads: already-indexed Arcmira transcripts serve directly (200 ready), while starting an on-demand Arcmira transcript for an unindexed video or a new paid translation runs in arcmira_execute_write.',
-  '',
-  ID_RULE,
-  '',
-  ROUTING,
-  '',
-  'METHODS (names match the arcmira CLI commands)',
-].join('\n');
-
-const REFERENCE_TAIL = [
-  'KNOW THIS',
-  QUIRKS.map((q) => `- ${q}`).join('\n'),
-  '',
-  ERRORS,
-  '',
-  `${BUDGET_RULE} If the user decides not to start a paid plan, you may offer to send their reason with arcmira_feedback (category "other"). Send only what the user said.`,
-  '',
-  `FEEDBACK. arcmira_feedback records what was wrong, slow or missing for the user, and any source or capability they want that Arcmira lacks. Pass call_id when a result named one. See ${DOCS.feedback}.`,
-  '',
-  `DOCS. API reference ${DOCS.api}, MCP guide ${DOCS.mcp}, error codes ${DOCS.errors}, OpenAPI ${DOCS.openapi}, agent index ${DOCS.llms}.`,
-].join('\n');
-
-const ALL_EXAMPLES_TEXT = EXAMPLES.map((e, i) => `// ${i + 1}. ${e.title}\n${e.code}`).join('\n\n');
-const ALL_METHODS_TEXT = METHOD_ENTRIES.map((m) => m.full).join('\n');
-let fullReferenceCache: string | null = null;
-
-function formatReference(methodsText: string, examplesText: string): string {
-  return `${REFERENCE_HEAD}\n${methodsText}\narcmira.today() -> "YYYY-MM-DD" on the server clock. arcmira.daysAgo(n) -> the ISO date n days ago.\n\nWORKED EXAMPLES\n${examplesText}\n\n${REFERENCE_TAIL}`;
+function getReferenceIndex(): ReferenceIndex {
+  if (refIndex === null) {
+    const methods = METHODS.map((method) => ({
+      method,
+      full: methodText(method),
+      signature: `${method.signature}   -> ${method.returns}${method.access === 'write' ? WRITE_MARK : ''}`,
+      haystack: `${method.name} ${method.signature}`.toLowerCase(),
+    }));
+    const examples = EXAMPLES.map((example) => ({
+      example,
+      haystack: `${example.title} ${example.code}`.toLowerCase(),
+    }));
+    const head = [
+      'arcmira client (JavaScript). Every method is async and returns parsed JSON. Your program is the body of an async function with arcmira and ArcmiraError in scope: use await, console.log for progress, and return one compact value with only the fields the answer needs. The result also carries api_notes: the note and any suggested_monitor the API answered each read with, whatever the program returns. arcmira_execute_read runs every method except those marked arcmira_execute_write only; arcmira_execute_write runs them all. arcmira_execute_read only reads: already-indexed Arcmira transcripts serve directly (200 ready), while starting an on-demand Arcmira transcript for an unindexed video or a new paid translation runs in arcmira_execute_write.',
+      '',
+      ID_RULE,
+      '',
+      ROUTING,
+      '',
+      'METHODS (names match the arcmira CLI commands)',
+    ].join('\n');
+    const tail = [
+      'KNOW THIS',
+      QUIRKS.map((q) => `- ${q}`).join('\n'),
+      '',
+      ERRORS,
+      '',
+      `${BUDGET_RULE} If the user decides not to start a paid plan, you may offer to send their reason with arcmira_feedback (category "other"). Send only what the user said.`,
+      '',
+      `FEEDBACK. arcmira_feedback records what was wrong, slow or missing for the user, and any source or capability they want that Arcmira lacks. Pass call_id when a result named one. See ${DOCS.feedback}.`,
+      '',
+      `DOCS. API reference ${DOCS.api}, MCP guide ${DOCS.mcp}, error codes ${DOCS.errors}, OpenAPI ${DOCS.openapi}, agent index ${DOCS.llms}.`,
+    ].join('\n');
+    const allMethods = methods.map((m) => m.full).join('\n');
+    const allExamples = EXAMPLES.map((e, i) => `// ${i + 1}. ${e.title}\n${e.code}`).join('\n\n');
+    const full = `${head}\n${allMethods}\narcmira.today() -> "YYYY-MM-DD" on the server clock. arcmira.daysAgo(n) -> the ISO date n days ago.\n\nWORKED EXAMPLES\n${allExamples}\n\n${tail}`;
+    refIndex = { methods, examples, head, tail, allMethods, allExamples, full };
+  }
+  return refIndex;
 }
 
 /** The whole reference, or every signature plus the notes and examples that name one topic (the id rule and routing table stay). */
 export function referenceText(topic?: string): string {
+  const idx = getReferenceIndex();
   const wanted = topic?.trim().toLowerCase();
-  if (!wanted) return (fullReferenceCache ??= formatReference(ALL_METHODS_TEXT, ALL_EXAMPLES_TEXT));
+  if (!wanted) return idx.full;
   let anyMethodHit = false;
-  const hitFlags = new Array<boolean>(METHOD_ENTRIES.length);
-  for (let i = 0; i < METHOD_ENTRIES.length; i++) {
-    const matched = METHOD_ENTRIES[i]!.haystack.includes(wanted);
+  const hitFlags = new Array<boolean>(idx.methods.length);
+  for (let i = 0; i < idx.methods.length; i++) {
+    const matched = idx.methods[i]!.haystack.includes(wanted);
     hitFlags[i] = matched;
     if (matched) anyMethodHit = true;
   }
   const methodsText = anyMethodHit
-    ? METHOD_ENTRIES.map((entry, i) => (hitFlags[i] ? entry.full : entry.signature)).join('\n')
-    : ALL_METHODS_TEXT;
-  const exampleHits = EXAMPLE_ENTRIES.filter((entry) => entry.haystack.includes(wanted));
+    ? idx.methods.map((entry, i) => (hitFlags[i] ? entry.full : entry.signature)).join('\n')
+    : idx.allMethods;
+  const exampleHits = idx.examples.filter((entry) => entry.haystack.includes(wanted));
   const examplesText =
     exampleHits.length > 0
       ? exampleHits.map((entry, i) => `// ${i + 1}. ${entry.example.title}\n${entry.example.code}`).join('\n\n')
-      : ALL_EXAMPLES_TEXT;
-  return formatReference(methodsText, examplesText);
+      : idx.allExamples;
+  return `${idx.head}\n${methodsText}\narcmira.today() -> "YYYY-MM-DD" on the server clock. arcmira.daysAgo(n) -> the ISO date n days ago.\n\nWORKED EXAMPLES\n${examplesText}\n\n${idx.tail}`;
 }
 
 

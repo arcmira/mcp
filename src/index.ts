@@ -1,5 +1,4 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { createMcpHandler } from 'agents/mcp/server';
 import pkg from '../package.json' with { type: 'json' };
 import { CLIENT_HEADER, DEFAULT_API_BASE, apiKeyOf, createApiClient, listingOf, type Env as ApiEnv } from './api.ts';
 import {
@@ -13,11 +12,11 @@ import {
 } from './auth.ts';
 import { declaresTooLarge, readBodyBounded, tooLarge } from './body-limit.ts';
 import { ICON_PATH, SERVER_CARD_PATHS, serverCardResponse } from './card.ts';
-import { tryFastMcp, validateOriginAndHost } from './fast-mcp.ts';
+import { handleMcpHttp, validateOriginAndHost } from './fast-mcp.ts';
 import { hostLoadLines } from './host-load.ts';
-import { servesSkillRequest } from './mcp-skills.ts';
+import { servesSkillRequest } from './mcp-skills-data.ts';
 import { OPENAI_APPS_CHALLENGE, OPENAI_APPS_CHALLENGE_PATH } from './openai-challenge.ts';
-import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, createServer, isRetiredTool, retiredToolResult, type CallTag, type Caller, type Surface } from './server.ts';
+import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, isRetiredTool, retiredToolResult, type CallTag, type Caller } from './surface-runtime.ts';
 import { forward, type OutboundProps } from './outbound.ts';
 import type { Access, SandboxHost } from './sandbox.ts';
 import { agentToken, toolCallRecorder } from './telemetry.ts';
@@ -60,34 +59,6 @@ function landing(): Response {
     plugin: 'https://github.com/arcmira/mcp/tree/master/plugins/arcmira',
     source: 'https://github.com/arcmira/mcp',
   });
-}
-
-interface RequestContext {
-  caller: Caller;
-  deploy: string | null;
-}
-
-const fallbackContext = new WeakMap<Request, RequestContext>();
-const fallbackHandlers = new Map<string, ReturnType<typeof createMcpHandler>>();
-
-function fallbackHandlerFor(surface: Surface, serveSkills: boolean): ReturnType<typeof createMcpHandler> {
-  const key = `${surface.path}:${serveSkills ? '1' : '0'}`;
-  let handler = fallbackHandlers.get(key);
-  if (handler === undefined) {
-    handler = createMcpHandler(
-      (context) => {
-        const req = (context as { requestInfo?: Request } | undefined)?.requestInfo;
-        const bound = req ? fallbackContext.get(req) : undefined;
-        return createServer(bound?.caller ?? { api: null, sandbox: null }, bound?.deploy ?? null, surface, serveSkills);
-      },
-      {
-        route: surface.path,
-        allowedOriginHostnames: BROWSER_ORIGINS,
-      },
-    );
-    fallbackHandlers.set(key, handler);
-  }
-  return handler;
 }
 
 /** A tools/call for a retired tool name, so a host with a cached tool list learns the current tools instead of "not found". */
@@ -168,16 +139,14 @@ export default {
         return rejected;
       }
       let parsedBody: unknown = undefined;
-      let rawText: string | undefined;
       if (request.method === 'POST') {
         const read = await readBodyBounded(request);
         if (read.over) return tooLarge();
-        rawText = read.text;
-        if (rawText.length > 0) {
+        if (read.text.length > 0) {
           try {
-            parsedBody = JSON.parse(rawText);
+            parsedBody = JSON.parse(read.text);
           } catch {
-            // Invalid JSON falls through to the SDK handler for its exact -32700 parse error response.
+            // Invalid JSON is answered with -32700 by handleMcpHttp.
           }
         }
       }
@@ -192,19 +161,7 @@ export default {
         sandbox: env.LOADER ? sandboxFor(env, ctx, key, client, listing) : null,
         record: (entry, call) => (cachedRecord ??= toolCallRecorder(env, ctx, request, key))(entry, call),
       };
-      let response = await tryFastMcp(request, parsedBody, surface, serveSkills, deploy, caller);
-      if (response === null) {
-        const handler = fallbackHandlerFor(surface, serveSkills);
-        const forwardRequest =
-          request.method === 'POST' && parsedBody === undefined
-            ? new Request(request.url, { method: 'POST', headers: request.headers, body: rawText ?? '' })
-            : request;
-        fallbackContext.set(forwardRequest, { caller, deploy });
-        response =
-          parsedBody !== undefined
-            ? await handler.fetch(forwardRequest, { parsedBody })
-            : await handler(forwardRequest, env, ctx);
-      }
+      const response = await handleMcpHttp(request, parsedBody, surface, serveSkills, deploy, caller);
       // A host-load line is written after the handler accepted the request, and never delays or changes the answer.
       if (response.ok && parsedBody !== undefined) {
         try {

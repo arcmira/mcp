@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod/v4';
 import { DEFAULT_API_BASE, READ_ONLY_HEADER, USER_AGENT, type Env } from './api.ts';
 import type { ToolResult } from './result.ts';
 

@@ -6,7 +6,7 @@ export const OUTPUT_BUDGET = 12_000;
 const STRING_CAP = 3_000;
 const ARRAY_CAP = 100;
 const CUT_LIMIT = 5;
-const count = (n: number) => n.toLocaleString("en-US");
+const count = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 /** api_notes keeps at most this many distinct notes, each at most API_NOTE_CAP characters of JSON. */
 export const API_NOTE_LIMIT = 3;
 const API_NOTE_CAP = 600;

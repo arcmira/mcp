@@ -4,13 +4,18 @@ import { createMcpHandler } from 'agents/mcp/server';
 import {
   CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
+  LOG_LEVEL_META_KEY,
   PROTOCOL_VERSION_META_KEY,
+  SERVER_INFO_META_KEY,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  localhostAllowedHostnames,
 } from '@modelcontextprotocol/server';
 import worker from '../src/index.ts';
 import { createApiClient } from '../src/api.ts';
 import { checkCredential } from '../src/auth.ts';
 import { tryFastMcp } from '../src/fast-mcp.ts';
 import { CHANNEL_ID, DATE_BOUND, ENTITY_ID, parseVideoId } from '../src/ids.ts';
+import * as mcpProtocol from '../src/mcp-protocol.ts';
 import { renderExecution } from '../src/output.ts';
 import {
   CHANNEL_ID as SANDBOX_CHANNEL_ID,
@@ -307,6 +312,74 @@ describe('fast MCP dispatcher parity with the SDK handler', () => {
           { jsonrpc: '2.0', id: 2, method: 'ping', params: {} },
         ]),
       },
+      {
+        label: 'GET method not allowed',
+        req: { payload: undefined, make: () => new Request('https://mcp.arcmira.com/mcp', { method: 'GET' }) },
+      },
+      {
+        label: 'DELETE method not allowed',
+        req: { payload: undefined, make: () => new Request('https://mcp.arcmira.com/mcp', { method: 'DELETE' }) },
+      },
+      {
+        label: '415 non-JSON content-type',
+        req: {
+          payload: {},
+          make: () =>
+            new Request('https://mcp.arcmira.com/mcp', {
+              method: 'POST',
+              headers: { 'content-type': 'text/plain', accept: 'application/json, text/event-stream' },
+              body: '{}',
+            }),
+        },
+      },
+      {
+        label: '400 invalid JSON parse error',
+        req: {
+          payload: undefined,
+          make: () =>
+            new Request('https://mcp.arcmira.com/mcp', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+              body: '{invalid',
+            }),
+        },
+      },
+      {
+        label: '406 legacy missing accept',
+        req: {
+          payload: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+          make: () =>
+            new Request('https://mcp.arcmira.com/mcp', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'text/plain' },
+              body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+            }),
+        },
+      },
+      {
+        label: 'tools/call invalid argument type',
+        req: legacyRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'arcmira_describe', arguments: { topic: 123 } } }),
+      },
+      {
+        label: 'skills/get unknown URI',
+        req: legacyRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'skills/get', params: { uri: 'skill://missing/SKILL.md' } }),
+      },
+      {
+        label: 'prompts/get unknown name',
+        req: legacyRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'prompts/get', params: { name: 'no_such_prompt' } }),
+      },
+      {
+        label: 'modern unknown tool',
+        req: modernRequest('/mcp', 'tools/call', { name: 'no_such_tool', arguments: {} }),
+      },
+      {
+        label: 'modern unknown method',
+        req: modernRequest('/mcp', 'bogus/method', {}),
+      },
+      {
+        label: 'legacy unknown method',
+        req: legacyRequest('/mcp', { jsonrpc: '2.0', id: 1, method: 'bogus/method', params: {} }),
+      },
     ];
 
     for (const c of fallbackCases) {
@@ -326,6 +399,16 @@ describe('fast MCP dispatcher parity with the SDK handler', () => {
       assert.equal(live.status, sdk.status, `status mismatch for ${c.label}`);
       assert.deepEqual(live.body, sdk.body, `body mismatch for ${c.label}`);
     }
+  });
+
+  it('mcp-protocol.ts constants stay in lockstep with @modelcontextprotocol/server', () => {
+    assert.deepEqual([...mcpProtocol.SUPPORTED_PROTOCOL_VERSIONS], [...SUPPORTED_PROTOCOL_VERSIONS]);
+    assert.equal(mcpProtocol.PROTOCOL_VERSION_META_KEY, PROTOCOL_VERSION_META_KEY);
+    assert.equal(mcpProtocol.CLIENT_CAPABILITIES_META_KEY, CLIENT_CAPABILITIES_META_KEY);
+    assert.equal(mcpProtocol.CLIENT_INFO_META_KEY, CLIENT_INFO_META_KEY);
+    assert.equal(mcpProtocol.LOG_LEVEL_META_KEY, LOG_LEVEL_META_KEY);
+    assert.equal(mcpProtocol.SERVER_INFO_META_KEY, SERVER_INFO_META_KEY);
+    assert.deepEqual([...mcpProtocol.LOCALHOST_HOSTNAMES], localhostAllowedHostnames());
   });
 });
 

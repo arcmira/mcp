@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod/v4';
 import type { ApiClient, ApiErrorBody } from './api.ts';
 import { OUTPUT_BUDGET } from './output.ts';
 import { DOCS } from './reference.ts';
@@ -22,31 +22,36 @@ export const names = (describe: string) => z.array(z.string().trim().min(2).max(
 export const date = (describe: string) =>
   z.string().regex(DATE_BOUND, 'an ISO date like 2026-08-01, or a datetime with offset').optional().describe(describe);
 
-const searchInput = z.object({
-  query: z
-    .string()
-    .max(500)
-    .optional()
-    .describe('The words to find, a topic or a phrase, as the user put them. Omit it to browse newest passages first when filtering by channel, about or by.'),
-  channel: names('Up to 8 YouTube channels or shows: the name as the user wrote it, like TBPN, or a channel_id from a result (UC plus 22 characters).'),
-  about: names('Up to 8 people, brands or companies the passage is about: the name as the user wrote it, or an id from the about or speakers of a result (ent_ and a number). Topic words go in query.'),
-  by: names('Up to 8 people who say the words: the name as the user wrote it, or an id from the speakers of a result. Speaker labels cover part of the index.'),
-  kind: z
-    .array(z.enum(['sponsored', 'organic', 'mention']))
-    .max(3)
-    .optional()
-    .describe('Passage classes to keep: sponsored (ad reads), organic (recommendations nobody bought) and mention.'),
-  after: date('Only videos published on or after this ISO date, like 2026-08-01. With neither after nor before, the last 90 days.'),
-  before: date('Only videos published before this ISO date; the day itself is left out.'),
-  source: z
-    .preprocess(
-      (value) => (value === 'arcmira_premium' ? 'arcmira' : value),
-      z.enum(['arcmira', 'creator_captions', 'third_party_quick']).optional(),
-    )
-    .describe("Only one transcript source: arcmira (Arcmira's speaker-labeled transcript), creator_captions (the channel's own captions) or third_party_quick (YouTube's automatic captions)."),
-  limit: z.number().int().min(1).max(20).optional().describe('Passages to return, 1 to 20. Default 5.'),
-  intent: intentParam,
-});
+let cachedSearchInput: ReturnType<typeof buildSearchInput> | null = null;
+function buildSearchInput() {
+  return z.object({
+    query: z
+      .string()
+      .max(500)
+      .optional()
+      .describe('The words to find, a topic or a phrase, as the user put them. Omit it to browse newest passages first when filtering by channel, about or by.'),
+    channel: names('Up to 8 YouTube channels or shows: the name as the user wrote it, like TBPN, or a channel_id from a result (UC plus 22 characters).'),
+    about: names('Up to 8 people, brands or companies the passage is about: the name as the user wrote it, or an id from the about or speakers of a result (ent_ and a number). Topic words go in query.'),
+    by: names('Up to 8 people who say the words: the name as the user wrote it, or an id from the speakers of a result. Speaker labels cover part of the index.'),
+    kind: z
+      .array(z.enum(['sponsored', 'organic', 'mention']))
+      .max(3)
+      .optional()
+      .describe('Passage classes to keep: sponsored (ad reads), organic (recommendations nobody bought) and mention.'),
+    after: date('Only videos published on or after this ISO date, like 2026-08-01. With neither after nor before, the last 90 days.'),
+    before: date('Only videos published before this ISO date; the day itself is left out.'),
+    source: z
+      .preprocess(
+        (value) => (value === 'arcmira_premium' ? 'arcmira' : value),
+        z.enum(['arcmira', 'creator_captions', 'third_party_quick']).optional(),
+      )
+      .describe("Only one transcript source: arcmira (Arcmira's speaker-labeled transcript), creator_captions (the channel's own captions) or third_party_quick (YouTube's automatic captions)."),
+    limit: z.number().int().min(1).max(20).optional().describe('Passages to return, 1 to 20. Default 5.'),
+    intent: intentParam,
+  });
+}
+const getSearchInput = () => (cachedSearchInput ??= buildSearchInput());
+type SearchInputSchema = ReturnType<typeof buildSearchInput>;
 
 interface NamedRefItem {
   id: string;
@@ -205,12 +210,16 @@ function searchAnswer(body: SearchBodyData, surface: Surface): Record<string, un
   });
 }
 
-const Pick = z.object({ id: z.string(), name: z.string(), youtube_channel_id: z.string().nullish() });
-const ResolveBody = z.object({
-  best: Pick.nullish(),
-  suggested: Pick.extend({ evidence: z.string().nullish() }).nullish(),
-  ask: z.object({ options: z.array(z.object({ id: z.string(), label: z.string() })) }).nullish(),
-});
+let cachedResolveBody: ReturnType<typeof buildResolveBody> | null = null;
+function buildResolveBody() {
+  const Pick = z.object({ id: z.string(), name: z.string(), youtube_channel_id: z.string().nullish() });
+  return z.object({
+    best: Pick.nullish(),
+    suggested: Pick.extend({ evidence: z.string().nullish() }).nullish(),
+    ask: z.object({ options: z.array(z.object({ id: z.string(), label: z.string() })) }).nullish(),
+  });
+}
+const getResolveBody = () => (cachedResolveBody ??= buildResolveBody());
 
 type Filter = 'channel' | 'about' | 'by' | 'entity' | 'entities' | 'add_entities';
 type Ids = { ok: true; ids: string[] | undefined } | { ok: false; result: ToolResult };
@@ -230,7 +239,7 @@ async function resolveOne(
   if ((channel ? CHANNEL_ID : ENTITY_ID).test(value)) return { ok: true, id: value };
   const answer = await api.get('/v1/entities/resolve', { q: value, type: channel ? 'channel' : undefined, limit: 5 });
   if (!answer.ok) return { ok: false, result: surface.refusal(answer.error, { ...answer.body, call_id: callId }) };
-  const body = ResolveBody.safeParse(answer.body);
+  const body = getResolveBody().safeParse(answer.body);
   if (!body.success) return { ok: false, result: surface.refusal(unreadable(), { call_id: callId }) };
   const pick = body.data.best ?? body.data.suggested;
   const id = channel ? pick?.youtube_channel_id : pick?.id;
@@ -282,13 +291,15 @@ export function daysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 }
 
-const searchTool = (surface: Surface): ToolSpec<typeof searchInput> => ({
+const searchTool = (surface: Surface): ToolSpec<SearchInputSchema> => ({
   name: 'arcmira_youtube_search',
   title: "Search what's said on YouTube",
   description:
     "Searches what was said in YouTube videos, podcasts on YouTube included, and returns the matching passages: the lines, often with who said each one, and for each passage the video title, channel, publish date, the second it starts and a watch link that opens there. Use Arcmira when the user asks what someone said on YouTube or in a podcast, wants a quote with the moment it was said, or asks what YouTube is saying about a person, brand or topic, who sponsors a channel, or which creators recommend a product. query takes the words as the user put them, or omit query with channel, about or by to browse newest passages first. channel, about and by narrow the search and take names as the user wrote them, or ids from a result; resolved says which entity each name matched, and assumed marks a best guess to tell the user about. With neither after nor before it covers the last 90 days.",
   annotations: READ_ONLY,
-  inputSchema: searchInput,
+  get inputSchema() {
+    return getSearchInput();
+  },
   async run(input, { api, call }) {
     const query = input.query?.trim() ?? '';
     const hasScope = Boolean(input.channel?.length || input.about?.length || input.by?.length);
@@ -345,23 +356,28 @@ function isVideo(value: string): boolean {
   return parseVideoId(value) !== null;
 }
 
-const transcriptInput = z.object({
-  video: z
-    .string()
-    .min(1)
-    .max(500)
-    .refine(isVideo, 'Pass an 11-character YouTube video id or a youtube.com or youtu.be link.')
-    .describe('The YouTube video: its 11-character id or any youtube.com or youtu.be link.'),
-  quality: z
-    .preprocess(
-      (value) => (value === 'premium' ? 'arcmira' : value === 'captions' ? 'youtube' : value),
-      z.enum(['arcmira', 'youtube']).optional(),
-    )
-    .describe('Transcript quality: arcmira (Arcmira speaker-labeled transcript) or youtube (YouTube captions). Omit to read an indexed Arcmira transcript by default and fall back to YouTube captions on unindexed videos.'),
-  start: z.number().int().min(0).optional().describe("The second to read from: lines that begin at or after it. Omit for the beginning; pass a result's next_start for the next window."),
-  language: z.string().min(2).max(60).optional().describe('Transcript languages in order of preference, like de, or es,en to try Spanish first. asr picks the automatic caption track.'),
-  intent: intentParam,
-});
+let cachedTranscriptInput: ReturnType<typeof buildTranscriptInput> | null = null;
+function buildTranscriptInput() {
+  return z.object({
+    video: z
+      .string()
+      .min(1)
+      .max(500)
+      .refine(isVideo, 'Pass an 11-character YouTube video id or a youtube.com or youtu.be link.')
+      .describe('The YouTube video: its 11-character id or any youtube.com or youtu.be link.'),
+    quality: z
+      .preprocess(
+        (value) => (value === 'premium' ? 'arcmira' : value === 'captions' ? 'youtube' : value),
+        z.enum(['arcmira', 'youtube']).optional(),
+      )
+      .describe('Transcript quality: arcmira (Arcmira speaker-labeled transcript) or youtube (YouTube captions). Omit to read an indexed Arcmira transcript by default and fall back to YouTube captions on unindexed videos.'),
+    start: z.number().int().min(0).optional().describe("The second to read from: lines that begin at or after it. Omit for the beginning; pass a result's next_start for the next window."),
+    language: z.string().min(2).max(60).optional().describe('Transcript languages in order of preference, like de, or es,en to try Spanish first. asr picks the automatic caption track.'),
+    intent: intentParam,
+  });
+}
+const getTranscriptInput = () => (cachedTranscriptInput ??= buildTranscriptInput());
+type TranscriptInputSchema = ReturnType<typeof buildTranscriptInput>;
 
 interface TranscriptLine {
   start: number;
@@ -580,12 +596,14 @@ const TRANSCRIPT_DESCRIPTION =
 const TRANSCRIPT_RATES_NOTE =
   ' Arcmira transcripts use 10 cr/5m once per account (0 cr on repeat reads); YouTube captions (quality: "youtube") use 5 cr/5m windowed.';
 
-const transcriptTool = (surface: Surface): ToolSpec<typeof transcriptInput> => ({
+const transcriptTool = (surface: Surface): ToolSpec<TranscriptInputSchema> => ({
   name: 'arcmira_youtube_transcript',
   title: 'Read a YouTube transcript',
   description: surface === PROGRAM_SURFACE ? `${TRANSCRIPT_DESCRIPTION}${TRANSCRIPT_RATES_NOTE}` : TRANSCRIPT_DESCRIPTION,
   annotations: READ_ONLY,
-  inputSchema: transcriptInput,
+  get inputSchema() {
+    return getTranscriptInput();
+  },
   async run(input, { api, call }) {
     const id = parseVideoId(input.video)!;
     // Omit quality when not passed so the API serves indexed Arcmira by default and falls back to YouTube captions on unindexed videos.

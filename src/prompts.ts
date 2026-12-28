@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod/v4';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { memoizedStandardSchema } from './schema-cache.ts';
 
@@ -116,23 +116,14 @@ export function weeklyJobMessage(job: WeeklyJob, value: string): string {
     .join('\n');
 }
 
-const REGISTERED_JOBS = WEEKLY_JOBS.map((job) => {
-  const rawSchema = z.object({ [job.arg.name]: z.string().optional().describe(job.arg.description) });
-  return {
-    job,
-    rawSchema,
-    argsSchema: memoizedStandardSchema(rawSchema),
-    listEntry: {
-      name: job.name,
-      title: job.title,
-      description: job.description,
-      arguments: [{ name: job.arg.name, description: job.arg.description, required: false }],
-    },
-  };
-});
+export const WEEKLY_JOB_LIST = WEEKLY_JOBS.map((job) => ({
+  name: job.name,
+  title: job.title,
+  description: job.description,
+  arguments: [{ name: job.arg.name, description: job.arg.description, required: false }],
+}));
 
-export const WEEKLY_JOB_LIST = REGISTERED_JOBS.map((entry) => entry.listEntry);
-export const WEEKLY_JOB_BY_NAME = new Map(REGISTERED_JOBS.map((entry) => [entry.job.name, entry]));
+export const WEEKLY_JOB_BY_NAME: ReadonlyMap<string, WeeklyJob> = new Map(WEEKLY_JOBS.map((job) => [job.name, job]));
 
 export function weeklyJobResult(job: WeeklyJob, args: Record<string, string | undefined>) {
   return {
@@ -140,8 +131,18 @@ export function weeklyJobResult(job: WeeklyJob, args: Record<string, string | un
   };
 }
 
+function makePromptSchema(job: WeeklyJob) {
+  return memoizedStandardSchema(z.object({ [job.arg.name]: z.string().optional().describe(job.arg.description) }));
+}
+
+let cachedPromptSchemas: ReadonlyArray<{ job: WeeklyJob; argsSchema: ReturnType<typeof makePromptSchema> }> | null = null;
+
 export function registerWeeklyJobs(server: McpServer): void {
-  for (const { job, argsSchema } of REGISTERED_JOBS) {
+  const entries = (cachedPromptSchemas ??= WEEKLY_JOBS.map((job) => ({
+    job,
+    argsSchema: makePromptSchema(job),
+  })));
+  for (const { job, argsSchema } of entries) {
     server.registerPrompt(
       job.name,
       {

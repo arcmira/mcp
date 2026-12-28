@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import clientSource from './sandbox/client-source.ts';
 import { MAX_CALLS } from './reference.ts';
 import { rateLimitOf } from './api.ts';
@@ -9,35 +8,30 @@ import outputSource from './sandbox/output-source.ts';
 export { RESULT_CAP, LOG_CAP, renderExecution } from './output.ts';
 export const CPU_LIMIT_MS = 5_000;
 export const SANDBOX_COMPAT_DATE = '2026-08-01';
-const meterSchema = z.object({
-  calls: z.number().int().nonnegative().nullable(),
-  rate_limit: z.object({ limit: z.number(), remaining: z.number(), reset: z.number() }).nullable(),
-  api_build: z.string().nullable(),
-});
-const fields = {
-  ...meterSchema.shape,
-  lines: z.array(z.string()),
-  logs_truncated: z.boolean(),
-  outcome_uncertain: z.boolean(),
-  truncated: z.boolean().optional(),
-  truncated_arrays: z.array(z.object({ path: z.string(), returned: z.number().int(), total: z.number().int() })).optional(),
-  calls_started: z.number().int().nonnegative().optional(),
-  in_flight: z.number().int().nonnegative().optional(),
+
+export interface Meter {
+  calls: number | null;
+  rate_limit: { limit: number; remaining: number; reset: number } | null;
+  api_build: string | null;
+}
+
+interface ExecutionBase extends Meter {
+  lines: string[];
+  logs_truncated: boolean;
+  outcome_uncertain: boolean;
+  truncated?: boolean;
+  truncated_arrays?: Array<{ path: string; returned: number; total: number }>;
+  calls_started?: number;
+  in_flight?: number;
   /** What the API said about the program's reads (note, suggested_monitor), whatever the program returned. renderExecution caps it. */
-  api_notes: z.array(z.unknown()).optional(),
+  api_notes?: unknown[];
   /** `METHOD /v1/path` for each API call the program started, in order. Read from the sandbox header, never the body. */
-  routes: z.array(z.string()).optional(),
-};
-const executionSchema = z.discriminatedUnion('ok', [
-  z.object({ ...fields, ok: z.literal(true), value: z.unknown() }),
-  z.object({
-    ...fields,
-    ok: z.literal(false),
-    error: z.object({ name: z.string(), code: z.string(), message: z.string() }).passthrough(),
-  }),
-]);
-export type Execution = z.infer<typeof executionSchema>;
-export type Meter = z.infer<typeof meterSchema>;
+  routes?: string[];
+}
+
+export type Execution =
+  | (ExecutionBase & { ok: true; value?: unknown })
+  | (ExecutionBase & { ok: false; error: { name: string; code: string; message: string; [key: string]: unknown } });
 
 const SYNTAX_ERROR_HINT = 'Write statements directly without wrapping in async function (...) { ... }; import and export are not supported.';
 

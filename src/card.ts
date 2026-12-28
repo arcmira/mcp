@@ -1,8 +1,8 @@
-import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
 import pkg from '../package.json' with { type: 'json' };
 import server from '../server.json' with { type: 'json' };
 import { DEFAULT_API_BASE, SRC } from './api.ts';
 import { PROTECTED_RESOURCE_PATH } from './auth.ts';
+import { SUPPORTED_PROTOCOL_VERSIONS } from './mcp-protocol.ts';
 import { inputJsonSchema } from './schema-cache.ts';
 import { TOOLS } from './tools.ts';
 import { SHORT_GUIDE } from './reference.ts';
@@ -26,12 +26,14 @@ const CARD_SIGN_UP = {
   url: `${DEFAULT_API_BASE}/v1/signups?src=${SRC}`,
   description: 'Mails a six digit code to an email address. POST that code to /v1/signups/verify for a free account key.',
 } as const;
-const CARD_HEADERS = new Headers({
-  'content-type': 'application/json',
-  'cache-control': 'public, max-age=3600',
-  'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET',
-});
+let cachedCardHeaders: Headers | null = null;
+const cardHeaders = () =>
+  (cachedCardHeaders ??= new Headers({
+    'content-type': 'application/json',
+    'cache-control': 'public, max-age=3600',
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET',
+  }));
 
 let cachedCardTools: ReadonlyArray<Record<string, unknown>> | null = null;
 function cardTools(): ReadonlyArray<Record<string, unknown>> {
@@ -82,5 +84,5 @@ export function serverCardResponse(origin: string): Response {
     }
     cardJsonByOrigin.set(origin, body);
   }
-  return new Response(body, { headers: CARD_HEADERS });
+  return new Response(body, { headers: cardHeaders() });
 }

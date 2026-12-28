@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.32: edge cold-start and bundle optimization
+
+- Completed standalone stateless HTTP MCP handling in `src/fast-mcp.ts` (`handleMcpHttp`) and extracted zero-dependency protocol helpers (`src/mcp-protocol.ts`), runtime surfaces (`src/surface-runtime.ts`), and skill data (`src/mcp-skills-data.ts`), keeping `createServer` in `src/server.ts` while dropping `@modelcontextprotocol/server`, `agents`, and `nodejs_compat` from the Worker entry bundle.
+- Switched internal schema imports to tree-shakeable `zod/v4` (dropping 52 unused locale bundles), deleted unused runtime Zod schemas from `src/sandbox.ts`, and deferred tool, response-body, reference, and skill index construction until first use.
+- Replaced top-level `Number.toLocaleString('en-US')` in `src/output.ts` with a zero-ICU integer formatter and enabled `minify` (`keep_names: false`) in `wrangler.jsonc`, shrinking the Worker bundle from 1,395 KiB to 393 KiB (268 KiB to 109 KiB gzip) and accelerating cold startup.
+- Expanded `tests/fast-mcp.test.ts` to assert bit-for-bit SDK parity across 22 HTTP and JSON-RPC error cases and lock protocol constants against `@modelcontextprotocol/server`.
+
 ## 0.10.31: stateless MCP hot path, schema caching and parallel tool reads
 
 - Added a stateless HTTP fast path (`src/fast-mcp.ts`) and cached JSON Schema compilation (`src/schema-cache.ts`) for clean `2026-07-28` and legacy `2025-*` MCP exchanges (`tools/list`, `server/discover`, `initialize`, `prompts/*`, `skills/*`, `resources/read`, and `tools/call`), with single-pass bounded body reading and exact fallback to prebuilt SDK handlers on edge or invalid requests.

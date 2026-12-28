@@ -1,5 +1,5 @@
 import { CLIENT_HEADER, DEFAULT_API_BASE, LISTING_PARAM, SRC, USER_AGENT, noKeyError, type CredentialFailure, type Env } from './api.ts';
-import { MCP_PATH } from './server.ts';
+import { MCP_PATH } from './surface-runtime.ts';
 import { APPS_SURFACE, PROGRAM_SURFACE } from './surface.ts';
 
 /**

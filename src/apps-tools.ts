@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod/v4';
 import type { ApiClient } from './api.ts';
 import { okResult, type ToolResult } from './result.ts';
 import { CHANNEL_ID, VIDEO_ID } from './ids.ts';
@@ -31,27 +31,34 @@ function watchUrlFor(url: string | null | undefined, videoId: string | null | un
   return `https://www.youtube.com/watch?v=${videoId}${second > 0 ? `&t=${second}` : ''}`;
 }
 
-const EntityRef = z.object({ id: z.string(), name: z.string().nullish(), type: z.string().nullish() });
-const ChannelRef = z.object({ id: z.string().nullish(), youtube_channel_id: z.string(), name: z.string().nullish() });
-const WindowSchema = z.object({ after: z.string().nullish(), before: z.string().nullish(), days: z.number().optional() });
+function lazy<T>(build: () => T): () => T {
+  let cached: T | undefined;
+  return () => (cached ??= build());
+}
+
+const getEntityRef = lazy(() => z.object({ id: z.string(), name: z.string().nullish(), type: z.string().nullish() }));
+const getChannelRef = lazy(() => z.object({ id: z.string().nullish(), youtube_channel_id: z.string(), name: z.string().nullish() }));
+const getWindowSchema = lazy(() => z.object({ after: z.string().nullish(), before: z.string().nullish(), days: z.number().optional() }));
 
 // ---------------------------------------------------------------------------
 // 1. arcmira_entity_mentions (GET /v1/mentions)
 // ---------------------------------------------------------------------------
 
-const mentionsInput = z.object({
-  entity: z.string().trim().min(2).max(120).describe('Person, company, brand or product to look up: its name as written, or an entity id (ent_ and a number).'),
-  channel: z.string().trim().min(2).max(120).optional().describe('Optional YouTube channel or show to narrow to: its name, or a channel id (UC plus 22 characters).'),
-  mode: z
-    .enum(['both', 'mentions', 'appearances'])
-    .optional()
-    .describe('both (default), mentions (others talking about the entity) or appearances (a person on the episode; people only).'),
-  after: date('Only episodes published on or after this ISO date, like 2026-08-01.'),
-  before: date('Only episodes published before this ISO date; the day itself is left out.'),
-  limit: z.number().int().min(1).max(50).optional().describe('Mention rows to return, 1 to 50. Default 10.'),
-  cursor: z.string().max(400).optional().describe('Continuation cursor from a previous result next_cursor.'),
-  intent: intentParam,
-});
+const getMentionsInput = lazy(() =>
+  z.object({
+    entity: z.string().trim().min(2).max(120).describe('Person, company, brand or product to look up: its name as written, or an entity id (ent_ and a number).'),
+    channel: z.string().trim().min(2).max(120).optional().describe('Optional YouTube channel or show to narrow to: its name, or a channel id (UC plus 22 characters).'),
+    mode: z
+      .enum(['both', 'mentions', 'appearances'])
+      .optional()
+      .describe('both (default), mentions (others talking about the entity) or appearances (a person on the episode; people only).'),
+    after: date('Only episodes published on or after this ISO date, like 2026-08-01.'),
+    before: date('Only episodes published before this ISO date; the day itself is left out.'),
+    limit: z.number().int().min(1).max(50).optional().describe('Mention rows to return, 1 to 50. Default 10.'),
+    cursor: z.string().max(400).optional().describe('Continuation cursor from a previous result next_cursor.'),
+    intent: intentParam,
+  }),
+);
 
 const APPEARANCE_QUERY: Record<'both' | 'mentions' | 'appearances', string | undefined> = {
   both: undefined,
@@ -59,42 +66,46 @@ const APPEARANCE_QUERY: Record<'both' | 'mentions' | 'appearances', string | und
   appearances: 'true',
 };
 
-const MentionsBody = z.object({
-  entity: EntityRef.optional(),
-  mentions: z.array(
-    z.object({
-      id: z.string(),
-      start_seconds: z.number().nullish(),
-      is_appearance: z.boolean().nullish(),
-      description: z.string().nullish(),
-      sentiment: z.string().nullish(),
-      media: z
-        .object({
-          video_id: z.string(),
-          title: z.string().nullish(),
-          url: z.string().nullish(),
-          published_at: z.string().nullish(),
-          channel_id: z.string().nullish(),
-          source_channel: z.object({ name: z.string().nullish() }).nullish(),
-        })
-        .optional(),
-    }),
-  ),
-  window: WindowSchema.optional(),
-  has_more: z.boolean().optional(),
-  next_cursor: z.string().nullish(),
-  freshness: z.unknown().optional(),
-  unlock: z.unknown().optional(),
-  note: z.string().nullish(),
-});
+const getMentionsBody = lazy(() =>
+  z.object({
+    entity: getEntityRef().optional(),
+    mentions: z.array(
+      z.object({
+        id: z.string(),
+        start_seconds: z.number().nullish(),
+        is_appearance: z.boolean().nullish(),
+        description: z.string().nullish(),
+        sentiment: z.string().nullish(),
+        media: z
+          .object({
+            video_id: z.string(),
+            title: z.string().nullish(),
+            url: z.string().nullish(),
+            published_at: z.string().nullish(),
+            channel_id: z.string().nullish(),
+            source_channel: z.object({ name: z.string().nullish() }).nullish(),
+          })
+          .optional(),
+      }),
+    ),
+    window: getWindowSchema().optional(),
+    has_more: z.boolean().optional(),
+    next_cursor: z.string().nullish(),
+    freshness: z.unknown().optional(),
+    unlock: z.unknown().optional(),
+    note: z.string().nullish(),
+  }),
+);
 
-export const appsMentionsTool: ToolSpec<typeof mentionsInput> = {
+export const appsMentionsTool: ToolSpec<ReturnType<typeof getMentionsInput>> = {
   name: 'arcmira_entity_mentions',
   title: 'List YouTube entity mentions',
   description:
     'Lists chronological YouTube and podcast mentions or guest appearances of a person, company, brand or product, newest first, with episode titles, channels, publish dates, timestamps and watch links. Use this to see where and when an entity came up or which episodes a person appeared on. Read the episode title and description to confirm the right sense of an ambiguous name.',
   annotations: READ_ONLY,
-  inputSchema: mentionsInput,
+  get inputSchema() {
+    return getMentionsInput();
+  },
   async run(input, { api, call }) {
     const entityNamed: Record<string, unknown>[] = [];
     const channelNamed: Record<string, unknown>[] = [];
@@ -116,7 +127,7 @@ export const appsMentionsTool: ToolSpec<typeof mentionsInput> = {
       cursor: input.cursor,
     });
     if (!answer.ok) return APPS_SURFACE.refusal(answer.error, defined({ ...answer.body, resolved, call_id: call.id }));
-    const parsed = MentionsBody.safeParse(answer.body);
+    const parsed = getMentionsBody().safeParse(answer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
     const data = parsed.data;
     const dates = datesNote(data.freshness, data.window, data.mentions.length > 0);
@@ -152,39 +163,45 @@ export const appsMentionsTool: ToolSpec<typeof mentionsInput> = {
 // 2. arcmira_entity_momentum (GET /v1/entities/{id}/momentum)
 // ---------------------------------------------------------------------------
 
-const momentumInput = z.object({
-  entity: z.string().trim().min(2).max(120).describe('Person, company, brand or product to measure: its name as written, or an entity id (ent_ and a number).'),
-  days: z.number().int().min(7).max(365).optional().describe('Window length in days, from 7 to 365. Default 30, compared against the prior window of equal length.'),
-  intent: intentParam,
-});
+const getMomentumInput = lazy(() =>
+  z.object({
+    entity: z.string().trim().min(2).max(120).describe('Person, company, brand or product to measure: its name as written, or an entity id (ent_ and a number).'),
+    days: z.number().int().min(7).max(365).optional().describe('Window length in days, from 7 to 365. Default 30, compared against the prior window of equal length.'),
+    intent: intentParam,
+  }),
+);
 
-const MomentumBody = z.object({
-  entity: EntityRef.optional(),
-  verdict: z.string(),
-  as_of: z.string().nullish(),
-  coverage: z.string().nullish(),
-  window: WindowSchema.optional(),
-  volume: z.record(z.string(), z.unknown()).optional(),
-  top_shows: z
-    .array(
-      z.object({
-        channel_id: z.string().nullish(),
-        channel_name: z.string().nullish(),
-        mentions: z.number(),
-      }),
-    )
-    .optional(),
-  freshness: z.unknown().optional(),
-  note: z.string().nullish(),
-});
+const getMomentumBody = lazy(() =>
+  z.object({
+    entity: getEntityRef().optional(),
+    verdict: z.string(),
+    as_of: z.string().nullish(),
+    coverage: z.string().nullish(),
+    window: getWindowSchema().optional(),
+    volume: z.record(z.string(), z.unknown()).optional(),
+    top_shows: z
+      .array(
+        z.object({
+          channel_id: z.string().nullish(),
+          channel_name: z.string().nullish(),
+          mentions: z.number(),
+        }),
+      )
+      .optional(),
+    freshness: z.unknown().optional(),
+    note: z.string().nullish(),
+  }),
+);
 
-export const appsMomentumTool: ToolSpec<typeof momentumInput> = {
+export const appsMomentumTool: ToolSpec<ReturnType<typeof getMomentumInput>> = {
   name: 'arcmira_entity_momentum',
   title: 'Check YouTube mention momentum',
   description:
     'Measures whether YouTube and podcast mentions of a person, company, brand or product are accelerating, flat or fading over a recent window compared to the prior window of the same length, and lists the top shows mentioning them. Counts cover the shows Arcmira indexes.',
   annotations: READ_ONLY,
-  inputSchema: momentumInput,
+  get inputSchema() {
+    return getMomentumInput();
+  },
   async run(input, { api, call }) {
     const named: Record<string, unknown>[] = [];
     const entity = await resolveIds(api, APPS_SURFACE, 'entity', [input.entity], named, call.id);
@@ -192,7 +209,7 @@ export const appsMomentumTool: ToolSpec<typeof momentumInput> = {
     const resolved = named.length ? named : undefined;
     const answer = await api.get(`/v1/entities/${entity.ids![0]}/momentum`, { days: input.days });
     if (!answer.ok) return APPS_SURFACE.refusal(answer.error, defined({ ...answer.body, resolved, call_id: call.id }));
-    const parsed = MomentumBody.safeParse(answer.body);
+    const parsed = getMomentumBody().safeParse(answer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
     const data = parsed.data;
     const dates = datesNote(data.freshness, data.window, data.verdict !== 'none');
@@ -225,58 +242,64 @@ export const appsMomentumTool: ToolSpec<typeof momentumInput> = {
 // 3. arcmira_channel_sponsors (GET /v1/channels/{channel_id}/sponsors)
 // ---------------------------------------------------------------------------
 
-const sponsorsInput = z.object({
-  channel: z.string().trim().min(2).max(120).describe('YouTube channel or show: its name as written, like TBPN, or a channel id (UC plus 22 characters).'),
-  min_ad_reads: z.number().int().min(1).max(100).optional().describe('Optional minimum ad reads for a sponsor to be listed.'),
-  status: z
-    .enum(['active', 'lapsed', 'ended', 'uncertain'])
-    .optional()
-    .describe('Optional advertiser status filter: active, lapsed, ended or uncertain.'),
-  limit: z.number().int().min(1).max(100).optional().describe('Optional maximum number of sponsors to return.'),
-  intent: intentParam,
-});
+const getSponsorsInput = lazy(() =>
+  z.object({
+    channel: z.string().trim().min(2).max(120).describe('YouTube channel or show: its name as written, like TBPN, or a channel id (UC plus 22 characters).'),
+    min_ad_reads: z.number().int().min(1).max(100).optional().describe('Optional minimum ad reads for a sponsor to be listed.'),
+    status: z
+      .enum(['active', 'lapsed', 'ended', 'uncertain'])
+      .optional()
+      .describe('Optional advertiser status filter: active, lapsed, ended or uncertain.'),
+    limit: z.number().int().min(1).max(100).optional().describe('Optional maximum number of sponsors to return.'),
+    intent: intentParam,
+  }),
+);
 
-const SponsorsBody = z.object({
-  channel: ChannelRef.optional(),
-  sponsors: z.array(
-    z.object({
-      entity: EntityRef,
-      ad_reads: z.number(),
-      videos: z.number(),
-      first_seen: z.string().nullish(),
-      last_seen: z.string().nullish(),
-      sponsor_status: z.object({ status: z.string() }).nullish(),
-      receipt: z
-        .object({
-          video_id: z.string(),
-          title: z.string().nullish(),
-          published_at: z.string().nullish(),
-          start_seconds: z.number().nullish(),
-          verbatim_quote: z.string().nullish(),
-          watch_url: z.string().nullish(),
-        })
-        .nullish(),
-    }),
-  ),
-  meta: z
-    .object({
-      min_ad_reads: z.number().optional(),
-      count: z.number(),
-      total: z.number(),
-      ad_reads: z.number().optional(),
-    })
-    .optional(),
-  access: z.unknown().optional(),
-  note: z.string().nullish(),
-});
+const getSponsorsBody = lazy(() =>
+  z.object({
+    channel: getChannelRef().optional(),
+    sponsors: z.array(
+      z.object({
+        entity: getEntityRef(),
+        ad_reads: z.number(),
+        videos: z.number(),
+        first_seen: z.string().nullish(),
+        last_seen: z.string().nullish(),
+        sponsor_status: z.object({ status: z.string() }).nullish(),
+        receipt: z
+          .object({
+            video_id: z.string(),
+            title: z.string().nullish(),
+            published_at: z.string().nullish(),
+            start_seconds: z.number().nullish(),
+            verbatim_quote: z.string().nullish(),
+            watch_url: z.string().nullish(),
+          })
+          .nullish(),
+      }),
+    ),
+    meta: z
+      .object({
+        min_ad_reads: z.number().optional(),
+        count: z.number(),
+        total: z.number(),
+        ad_reads: z.number().optional(),
+      })
+      .optional(),
+    access: z.unknown().optional(),
+    note: z.string().nullish(),
+  }),
+);
 
-export const appsSponsorsTool: ToolSpec<typeof sponsorsInput> = {
+export const appsSponsorsTool: ToolSpec<ReturnType<typeof getSponsorsInput>> = {
   name: 'arcmira_channel_sponsors',
   title: 'List YouTube channel sponsors',
   description:
     'Lists recurring sponsors of a YouTube channel or podcast, ranked by ad reads, with episode counts, first and last seen dates, sponsorship status and sample ad-read clips when available. Pass the show name or YouTube channel id.',
   annotations: READ_ONLY,
-  inputSchema: sponsorsInput,
+  get inputSchema() {
+    return getSponsorsInput();
+  },
   async run(input, { api, call }) {
     const named: Record<string, unknown>[] = [];
     const channel = await resolveIds(api, APPS_SURFACE, 'channel', [input.channel], named, call.id, { channel: true });
@@ -288,7 +311,7 @@ export const appsSponsorsTool: ToolSpec<typeof sponsorsInput> = {
       limit: input.limit,
     });
     if (!answer.ok) return APPS_SURFACE.refusal(answer.error, defined({ ...answer.body, resolved, call_id: call.id }));
-    const parsed = SponsorsBody.safeParse(answer.body);
+    const parsed = getSponsorsBody().safeParse(answer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
     const data = parsed.data;
     const shownReads = data.sponsors.reduce((sum, row) => sum + row.ad_reads, 0);
@@ -331,58 +354,64 @@ export const appsSponsorsTool: ToolSpec<typeof sponsorsInput> = {
 // 4. arcmira_recommendations (GET /v1/recommendations)
 // ---------------------------------------------------------------------------
 
-const recommendationsInput = z.object({
-  entity: z.string().trim().min(2).max(120).describe('Brand, product or company to check: its name as written, or an entity id (ent_ and a number).'),
-  kind: z
-    .enum(['all', 'sponsored', 'organic'])
-    .optional()
-    .describe('Filter by recommendation class: sponsored (ad reads and sponsor plugs), organic (unsolicited personal endorsements) or all (default).'),
-  channel: z.string().trim().min(2).max(120).optional().describe('Optional YouTube channel or show to narrow to: its name, or a channel id (UC plus 22 characters).'),
-  after: date('Only episodes published on or after this ISO date, like 2026-08-01.'),
-  before: date('Only episodes published before this ISO date; the day itself is left out.'),
-  limit: z.number().int().min(1).max(50).optional().describe('Recommendations to return, 1 to 50. Default 10.'),
-  cursor: z.string().max(400).optional().describe('Continuation cursor from a previous result next_cursor.'),
-  intent: intentParam,
-});
+const getRecommendationsInput = lazy(() =>
+  z.object({
+    entity: z.string().trim().min(2).max(120).describe('Brand, product or company to check: its name as written, or an entity id (ent_ and a number).'),
+    kind: z
+      .enum(['all', 'sponsored', 'organic'])
+      .optional()
+      .describe('Filter by recommendation class: sponsored (ad reads and sponsor plugs), organic (unsolicited personal endorsements) or all (default).'),
+    channel: z.string().trim().min(2).max(120).optional().describe('Optional YouTube channel or show to narrow to: its name, or a channel id (UC plus 22 characters).'),
+    after: date('Only episodes published on or after this ISO date, like 2026-08-01.'),
+    before: date('Only episodes published before this ISO date; the day itself is left out.'),
+    limit: z.number().int().min(1).max(50).optional().describe('Recommendations to return, 1 to 50. Default 10.'),
+    cursor: z.string().max(400).optional().describe('Continuation cursor from a previous result next_cursor.'),
+    intent: intentParam,
+  }),
+);
 
-const RecommendationsBody = z.object({
-  entity: EntityRef.optional(),
-  recommendations: z.array(
-    z.object({
-      id: z.string(),
-      class: z.string(),
-      verbatim_quote: z.string().nullish(),
-      promo_code: z.string().nullish(),
-      offer: z.string().nullish(),
-      sentiment: z.string().nullish(),
-      speaker_role: z.string().nullish(),
-      start_seconds: z.number().nullish(),
-      media: z
-        .object({
-          video_id: z.string(),
-          title: z.string().nullish(),
-          published_at: z.string().nullish(),
-          channel_id: z.string().nullish(),
-          source_channel: z.object({ name: z.string().nullish() }).nullish(),
-        })
-        .optional(),
-    }),
-  ),
-  window: WindowSchema.optional(),
-  has_more: z.boolean().optional(),
-  next_cursor: z.string().nullish(),
-  freshness: z.unknown().optional(),
-  access: z.unknown().optional(),
-  note: z.string().nullish(),
-});
+const getRecommendationsBody = lazy(() =>
+  z.object({
+    entity: getEntityRef().optional(),
+    recommendations: z.array(
+      z.object({
+        id: z.string(),
+        class: z.string(),
+        verbatim_quote: z.string().nullish(),
+        promo_code: z.string().nullish(),
+        offer: z.string().nullish(),
+        sentiment: z.string().nullish(),
+        speaker_role: z.string().nullish(),
+        start_seconds: z.number().nullish(),
+        media: z
+          .object({
+            video_id: z.string(),
+            title: z.string().nullish(),
+            published_at: z.string().nullish(),
+            channel_id: z.string().nullish(),
+            source_channel: z.object({ name: z.string().nullish() }).nullish(),
+          })
+          .optional(),
+      }),
+    ),
+    window: getWindowSchema().optional(),
+    has_more: z.boolean().optional(),
+    next_cursor: z.string().nullish(),
+    freshness: z.unknown().optional(),
+    access: z.unknown().optional(),
+    note: z.string().nullish(),
+  }),
+);
 
-export const appsRecommendationsTool: ToolSpec<typeof recommendationsInput> = {
+export const appsRecommendationsTool: ToolSpec<ReturnType<typeof getRecommendationsInput>> = {
   name: 'arcmira_recommendations',
   title: 'Find YouTube recommendations',
   description:
     'Lists creators and shows recommending a brand, product or company on YouTube and podcasts, separating sponsored ad reads from organic endorsements, with verbatim quotes, spoken referral codes when mentioned, episode metadata and timestamped watch links.',
   annotations: READ_ONLY,
-  inputSchema: recommendationsInput,
+  get inputSchema() {
+    return getRecommendationsInput();
+  },
   async run(input, { api, call }) {
     const entityNamed: Record<string, unknown>[] = [];
     const channelNamed: Record<string, unknown>[] = [];
@@ -404,7 +433,7 @@ export const appsRecommendationsTool: ToolSpec<typeof recommendationsInput> = {
       cursor: input.cursor,
     });
     if (!answer.ok) return APPS_SURFACE.refusal(answer.error, defined({ ...answer.body, resolved, call_id: call.id }));
-    const parsed = RecommendationsBody.safeParse(answer.body);
+    const parsed = getRecommendationsBody().safeParse(answer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
     const data = parsed.data;
     const dates = datesNote(data.freshness, data.window, data.recommendations.length > 0);
@@ -443,54 +472,62 @@ export const appsRecommendationsTool: ToolSpec<typeof recommendationsInput> = {
 // 5. arcmira_channel_episodes (GET /v1/channels/{channel_id}/videos + optional coverage)
 // ---------------------------------------------------------------------------
 
-const episodesInput = z.object({
-  channel: z.string().trim().min(2).max(120).describe('YouTube channel or show: its name as written, or a channel id (UC plus 22 characters).'),
-  after: date('Only episodes published on or after this ISO date, like 2026-08-01.'),
-  before: date('Only episodes published before this ISO date; the day itself is left out.'),
-  limit: z.number().int().min(1).max(25).optional().describe('Episodes to return, 1 to 25. Default 10.'),
-  cursor: z.string().max(400).optional().describe('Continuation cursor from a previous result next_cursor.'),
-  include_coverage: z.boolean().optional().describe('When true, also report how many searchable episodes are indexed and the channel search index date.'),
-  intent: intentParam,
-});
-
-const EpisodesBody = z.object({
-  channel: ChannelRef.optional(),
-  episodes: z.array(
-    z.object({
-      video_id: z.string(),
-      title: z.string().nullish(),
-      published_at: z.string().nullish(),
-      duration_seconds: z.number().nullish(),
-      view_count: z.number().nullish(),
-      watch_url: z.string().nullish(),
-    }),
-  ),
-  window: WindowSchema.optional(),
-  indexed_through: z.string().nullish(),
-  index_age_days: z.number().nullish(),
-  as_of: z.string().nullish(),
-  has_more: z.boolean().optional(),
-  next_cursor: z.string().nullish(),
-  freshness: z.unknown().optional(),
-  note: z.string().nullish(),
-});
-
-const CoverageBody = z.object({
-  channel: z.object({
-    youtube_channel_id: z.string().optional(),
-    searchable_videos: z.number().nullish(),
-    indexed_through: z.string().nullish(),
-    search_indexed_through: z.string().nullish(),
+const getEpisodesInput = lazy(() =>
+  z.object({
+    channel: z.string().trim().min(2).max(120).describe('YouTube channel or show: its name as written, or a channel id (UC plus 22 characters).'),
+    after: date('Only episodes published on or after this ISO date, like 2026-08-01.'),
+    before: date('Only episodes published before this ISO date; the day itself is left out.'),
+    limit: z.number().int().min(1).max(25).optional().describe('Episodes to return, 1 to 25. Default 10.'),
+    cursor: z.string().max(400).optional().describe('Continuation cursor from a previous result next_cursor.'),
+    include_coverage: z.boolean().optional().describe('When true, also report how many searchable episodes are indexed and the channel search index date.'),
+    intent: intentParam,
   }),
-});
+);
 
-export const appsEpisodesTool: ToolSpec<typeof episodesInput> = {
+const getEpisodesBody = lazy(() =>
+  z.object({
+    channel: getChannelRef().optional(),
+    episodes: z.array(
+      z.object({
+        video_id: z.string(),
+        title: z.string().nullish(),
+        published_at: z.string().nullish(),
+        duration_seconds: z.number().nullish(),
+        view_count: z.number().nullish(),
+        watch_url: z.string().nullish(),
+      }),
+    ),
+    window: getWindowSchema().optional(),
+    indexed_through: z.string().nullish(),
+    index_age_days: z.number().nullish(),
+    as_of: z.string().nullish(),
+    has_more: z.boolean().optional(),
+    next_cursor: z.string().nullish(),
+    freshness: z.unknown().optional(),
+    note: z.string().nullish(),
+  }),
+);
+
+const getCoverageBody = lazy(() =>
+  z.object({
+    channel: z.object({
+      youtube_channel_id: z.string().optional(),
+      searchable_videos: z.number().nullish(),
+      indexed_through: z.string().nullish(),
+      search_indexed_through: z.string().nullish(),
+    }),
+  }),
+);
+
+export const appsEpisodesTool: ToolSpec<ReturnType<typeof getEpisodesInput>> = {
   name: 'arcmira_channel_episodes',
   title: 'List indexed YouTube episodes',
   description:
     'Lists the newest indexed episodes of a YouTube channel or podcast in episodes[] (not videos) with video ids, publish dates, durations and watch links, plus index freshness dates. Pass include_coverage: true to also check total searchable videos for the show.',
   annotations: READ_ONLY,
-  inputSchema: episodesInput,
+  get inputSchema() {
+    return getEpisodesInput();
+  },
   async run(input, { api, call }) {
     const named: Record<string, unknown>[] = [];
     const channel = await resolveIds(api, APPS_SURFACE, 'channel', [input.channel], named, call.id, { channel: true });
@@ -507,12 +544,12 @@ export const appsEpisodesTool: ToolSpec<typeof episodesInput> = {
       input.include_coverage ? api.get(`/v1/channels/${channelId}/coverage`) : Promise.resolve(null),
     ]);
     if (!videosAnswer.ok) return APPS_SURFACE.refusal(videosAnswer.error, defined({ ...videosAnswer.body, resolved, call_id: call.id }));
-    const parsed = EpisodesBody.safeParse(videosAnswer.body);
+    const parsed = getEpisodesBody().safeParse(videosAnswer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
     let coverage: Record<string, unknown> | undefined;
     if (covAnswer !== null) {
       if (!covAnswer.ok) return APPS_SURFACE.refusal(covAnswer.error, defined({ ...covAnswer.body, resolved, call_id: call.id }));
-      const covParsed = CoverageBody.safeParse(covAnswer.body);
+      const covParsed = getCoverageBody().safeParse(covAnswer.body);
       if (covParsed.success) {
         coverage = defined({
           searchable_videos: covParsed.data.channel.searchable_videos,
@@ -553,29 +590,33 @@ export const appsEpisodesTool: ToolSpec<typeof episodesInput> = {
 // 6. arcmira_list_monitors (GET /v1/monitors, optional trackers & Slack workspaces)
 // ---------------------------------------------------------------------------
 
-const listMonitorsInput = z.object({
-  monitor_id: z.string().trim().min(1).max(100).optional().describe('Optional monitor id to also list the trackers currently followed in that monitor.'),
-  include_slack: z.boolean().optional().describe('When true, also list Slack workspaces connected to this account for Slack alert delivery.'),
-  intent: intentParam,
-});
+const getListMonitorsInput = lazy(() =>
+  z.object({
+    monitor_id: z.string().trim().min(1).max(100).optional().describe('Optional monitor id to also list the trackers currently followed in that monitor.'),
+    include_slack: z.boolean().optional().describe('When true, also list Slack workspaces connected to this account for Slack alert delivery.'),
+    intent: intentParam,
+  }),
+);
 
-const MonitorRow = z.object({
-  id: z.string(),
-  name: z.string(),
-  paused: z.boolean().optional(),
-  notify_frequency: z.string().nullish(),
-  notify_emails: z.array(z.string()).optional(),
-  notify_slack: z.boolean().optional(),
-  notify_webhook: z.boolean().optional(),
-  webhook_url: z.string().nullish(),
-  webhook_secret: z.string().nullish(),
-  digest_day: z.string().nullish(),
-  digest_time: z.string().nullish(),
-  tracker_count: z.number().optional(),
-  slack_integration: z.object({ team_name: z.string().nullish(), channel_name: z.string().nullish() }).nullish(),
-});
+const getMonitorRow = lazy(() =>
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    paused: z.boolean().optional(),
+    notify_frequency: z.string().nullish(),
+    notify_emails: z.array(z.string()).optional(),
+    notify_slack: z.boolean().optional(),
+    notify_webhook: z.boolean().optional(),
+    webhook_url: z.string().nullish(),
+    webhook_secret: z.string().nullish(),
+    digest_day: z.string().nullish(),
+    digest_time: z.string().nullish(),
+    tracker_count: z.number().optional(),
+    slack_integration: z.object({ team_name: z.string().nullish(), channel_name: z.string().nullish() }).nullish(),
+  }),
+);
 
-function shapeMonitor(m: z.output<typeof MonitorRow>): Record<string, unknown> {
+function shapeMonitor(m: z.output<ReturnType<typeof getMonitorRow>>): Record<string, unknown> {
   return defined({
     id: m.id,
     name: m.name,
@@ -593,37 +634,43 @@ function shapeMonitor(m: z.output<typeof MonitorRow>): Record<string, unknown> {
   });
 }
 
-const MonitorListBody = z.object({ monitors: z.array(MonitorRow) });
-const TrackersBody = z.object({
-  trackers: z.array(
-    z.object({
-      id: z.string(),
-      entity_name: z.string(),
-      entity_type: z.string(),
-      display_name: z.string().nullish(),
-      paused: z.boolean(),
-      last_notified_at: z.string().nullish(),
-    }),
-  ),
-});
-const SlackListBody = z.object({
-  integrations: z.array(
-    z.object({
-      id: z.string(),
-      team_name: z.string(),
-      default_channel_id: z.string().nullish(),
-      channels: z.array(z.object({ id: z.string(), name: z.string().nullish() })).optional(),
-    }),
-  ),
-});
+const getMonitorListBody = lazy(() => z.object({ monitors: z.array(getMonitorRow()) }));
+const getTrackersBody = lazy(() =>
+  z.object({
+    trackers: z.array(
+      z.object({
+        id: z.string(),
+        entity_name: z.string(),
+        entity_type: z.string(),
+        display_name: z.string().nullish(),
+        paused: z.boolean(),
+        last_notified_at: z.string().nullish(),
+      }),
+    ),
+  }),
+);
+const getSlackListBody = lazy(() =>
+  z.object({
+    integrations: z.array(
+      z.object({
+        id: z.string(),
+        team_name: z.string(),
+        default_channel_id: z.string().nullish(),
+        channels: z.array(z.object({ id: z.string(), name: z.string().nullish() })).optional(),
+      }),
+    ),
+  }),
+);
 
-export const appsListMonitorsTool: ToolSpec<typeof listMonitorsInput> = {
+export const appsListMonitorsTool: ToolSpec<ReturnType<typeof getListMonitorsInput>> = {
   name: 'arcmira_list_monitors',
   title: 'List Arcmira monitors',
   description:
     'Lists the account monitors that watch YouTube and podcasts for new mentions, including delivery cadence, recipients and pause state. Pass monitor_id to inspect the trackers inside one monitor, or include_slack: true to see connected Slack workspaces.',
   annotations: READ_ONLY_ACCOUNT,
-  inputSchema: listMonitorsInput,
+  get inputSchema() {
+    return getListMonitorsInput();
+  },
   async run(input, { api, call }) {
     const [monitorsAnswer, trackersAnswer, slackAnswer] = await Promise.all([
       api.get('/v1/monitors'),
@@ -631,13 +678,13 @@ export const appsListMonitorsTool: ToolSpec<typeof listMonitorsInput> = {
       input.include_slack ? api.get('/v1/integrations/slack') : Promise.resolve(null),
     ]);
     if (!monitorsAnswer.ok) return APPS_SURFACE.refusal(monitorsAnswer.error, defined({ ...monitorsAnswer.body, call_id: call.id }));
-    const parsed = MonitorListBody.safeParse(monitorsAnswer.body);
+    const parsed = getMonitorListBody().safeParse(monitorsAnswer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
 
     let trackers: Record<string, unknown>[] | undefined;
     if (trackersAnswer !== null) {
       if (!trackersAnswer.ok) return APPS_SURFACE.refusal(trackersAnswer.error, defined({ ...trackersAnswer.body, call_id: call.id }));
-      const parsedTrackers = TrackersBody.safeParse(trackersAnswer.body);
+      const parsedTrackers = getTrackersBody().safeParse(trackersAnswer.body);
       if (!parsedTrackers.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
       trackers = parsedTrackers.data.trackers.map((t) =>
         defined({
@@ -654,7 +701,7 @@ export const appsListMonitorsTool: ToolSpec<typeof listMonitorsInput> = {
     let slack_workspaces: Record<string, unknown>[] | undefined;
     if (slackAnswer !== null) {
       if (!slackAnswer.ok) return APPS_SURFACE.refusal(slackAnswer.error, defined({ ...slackAnswer.body, call_id: call.id }));
-      const parsedSlack = SlackListBody.safeParse(slackAnswer.body);
+      const parsedSlack = getSlackListBody().safeParse(slackAnswer.body);
       if (!parsedSlack.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
       slack_workspaces = parsedSlack.data.integrations.map((s) =>
         defined({
@@ -680,56 +727,64 @@ export const appsListMonitorsTool: ToolSpec<typeof listMonitorsInput> = {
 // 7. arcmira_list_alerts (GET /v1/alerts or GET /v1/monitors/{id}/alerts)
 // ---------------------------------------------------------------------------
 
-const listAlertsInput = z.object({
-  monitor_id: z.string().trim().min(1).max(100).optional().describe('Optional monitor id to read alerts for one monitor; omit for recent alerts across all monitors.'),
-  since: date('Optional ISO date or timestamp when monitor_id is omitted; defaults to the last 7 days.'),
-  limit: z.number().int().min(1).max(100).optional().describe('Maximum alerts to return, 1 to 100. Default 25.'),
-  intent: intentParam,
-});
+const getListAlertsInput = lazy(() =>
+  z.object({
+    monitor_id: z.string().trim().min(1).max(100).optional().describe('Optional monitor id to read alerts for one monitor; omit for recent alerts across all monitors.'),
+    since: date('Optional ISO date or timestamp when monitor_id is omitted; defaults to the last 7 days.'),
+    limit: z.number().int().min(1).max(100).optional().describe('Maximum alerts to return, 1 to 100. Default 25.'),
+    intent: intentParam,
+  }),
+);
 
-const MonitorAlertsBody = z.object({
-  alerts: z.array(
-    z.object({
-      mention_id: z.string().nullish(),
-      video_id: z.string().nullish(),
-      entity_id: z.string().nullish(),
-      tracker_id: z.string().nullish(),
-      channel: z.string().nullish(),
-      created_at: z.string().nullish(),
-      tracker: z.object({ entity_name: z.string().nullish(), display_name: z.string().nullish() }).nullish(),
-    }),
-  ),
-  has_more: z.boolean().optional(),
-});
+const getMonitorAlertsBody = lazy(() =>
+  z.object({
+    alerts: z.array(
+      z.object({
+        mention_id: z.string().nullish(),
+        video_id: z.string().nullish(),
+        entity_id: z.string().nullish(),
+        tracker_id: z.string().nullish(),
+        channel: z.string().nullish(),
+        created_at: z.string().nullish(),
+        tracker: z.object({ entity_name: z.string().nullish(), display_name: z.string().nullish() }).nullish(),
+      }),
+    ),
+    has_more: z.boolean().optional(),
+  }),
+);
 
-const AccountAlertsBody = z.object({
-  since: z.string().nullish(),
-  alerts: z.array(
-    z.object({
-      entity_id: z.string().nullish(),
-      mention_ids: z.array(z.string()).optional(),
-      video_id: z.string().nullish(),
-      video_title: z.string().nullish(),
-      sent_at: z.string().nullish(),
-      monitor: z.object({ id: z.string(), name: z.string().nullish() }).nullish(),
-      tracker: z.object({ id: z.string(), entity_name: z.string(), entity_type: z.string(), display_name: z.string().nullish() }).nullish(),
-    }),
-  ),
-  has_more: z.boolean().optional(),
-});
+const getAccountAlertsBody = lazy(() =>
+  z.object({
+    since: z.string().nullish(),
+    alerts: z.array(
+      z.object({
+        entity_id: z.string().nullish(),
+        mention_ids: z.array(z.string()).optional(),
+        video_id: z.string().nullish(),
+        video_title: z.string().nullish(),
+        sent_at: z.string().nullish(),
+        monitor: z.object({ id: z.string(), name: z.string().nullish() }).nullish(),
+        tracker: z.object({ id: z.string(), entity_name: z.string(), entity_type: z.string(), display_name: z.string().nullish() }).nullish(),
+      }),
+    ),
+    has_more: z.boolean().optional(),
+  }),
+);
 
-export const appsListAlertsTool: ToolSpec<typeof listAlertsInput> = {
+export const appsListAlertsTool: ToolSpec<ReturnType<typeof getListAlertsInput>> = {
   name: 'arcmira_list_alerts',
   title: 'List Arcmira monitor alerts',
   description:
     'Lists recent YouTube and podcast mention alerts delivered by your account monitors, newest first, with matched tracker names, video ids and watch links. Pass monitor_id for one monitor, or omit it for recent alerts across all monitors.',
   annotations: READ_ONLY_ACCOUNT,
-  inputSchema: listAlertsInput,
+  get inputSchema() {
+    return getListAlertsInput();
+  },
   async run(input, { api, call }) {
     if (input.monitor_id) {
       const answer = await api.get(`/v1/monitors/${encodeURIComponent(input.monitor_id)}/alerts`, { limit: input.limit ?? 25 });
       if (!answer.ok) return APPS_SURFACE.refusal(answer.error, defined({ ...answer.body, call_id: call.id }));
-      const parsed = MonitorAlertsBody.safeParse(answer.body);
+      const parsed = getMonitorAlertsBody().safeParse(answer.body);
       if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
       const alerts = parsed.data.alerts.map((a) =>
         defined({
@@ -748,7 +803,7 @@ export const appsListAlertsTool: ToolSpec<typeof listAlertsInput> = {
 
     const answer = await api.get('/v1/alerts', { since: input.since, limit: input.limit ?? 25 });
     if (!answer.ok) return APPS_SURFACE.refusal(answer.error, defined({ ...answer.body, call_id: call.id }));
-    const parsed = AccountAlertsBody.safeParse(answer.body);
+    const parsed = getAccountAlertsBody().safeParse(answer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
     const alerts = parsed.data.alerts.map((a) =>
       defined({
@@ -773,29 +828,33 @@ export const appsListAlertsTool: ToolSpec<typeof listAlertsInput> = {
 // Shared monitor helpers for create & update
 // ---------------------------------------------------------------------------
 
-const exactNameItem = z.object({
-  name: z.string().trim().min(1).max(120).describe('Exact name to watch, or a YouTube channel id (UC plus 22 characters) when type is channel.'),
-  type: z.enum(['person', 'organization', 'product', 'topic', 'channel']).describe('Entity type: person, organization, product, topic or channel.'),
-  person_match_mode: z.enum(['mentions', 'appearances', 'both']).optional().describe('For person trackers only: mentions, appearances or both.'),
-});
+const getExactNameItem = lazy(() =>
+  z.object({
+    name: z.string().trim().min(1).max(120).describe('Exact name to watch, or a YouTube channel id (UC plus 22 characters) when type is channel.'),
+    type: z.enum(['person', 'organization', 'product', 'topic', 'channel']).describe('Entity type: person, organization, product, topic or channel.'),
+    person_match_mode: z.enum(['mentions', 'appearances', 'both']).optional().describe('For person trackers only: mentions, appearances or both.'),
+  }),
+);
 
-const MonitorMutationBody = z.object({ monitor: MonitorRow });
-const AddEntitiesBody = z.object({
-  monitor_id: z.string().optional(),
-  results: z.array(
-    z.object({
-      entity_id: z.string().optional(),
-      canonical_entity_id: z.string().nullish(),
-      name: z.string().optional(),
-      type: z.string().optional(),
-      tracker_id: z.string().nullish(),
-      created: z.boolean().optional(),
-      attached: z.boolean(),
-      reason: z.string().nullish(),
-      current_monitor_id: z.string().nullish(),
-    }),
-  ),
-});
+const getMonitorMutationBody = lazy(() => z.object({ monitor: getMonitorRow() }));
+const getAddEntitiesBody = lazy(() =>
+  z.object({
+    monitor_id: z.string().optional(),
+    results: z.array(
+      z.object({
+        entity_id: z.string().optional(),
+        canonical_entity_id: z.string().nullish(),
+        name: z.string().optional(),
+        type: z.string().optional(),
+        tracker_id: z.string().nullish(),
+        created: z.boolean().optional(),
+        attached: z.boolean(),
+        reason: z.string().nullish(),
+        current_monitor_id: z.string().nullish(),
+      }),
+    ),
+  }),
+);
 
 async function resolveSlackTarget(
   api: ApiClient,
@@ -807,7 +866,7 @@ async function resolveSlackTarget(
   if (!notifySlack || integrationId) return { ok: true, slack_integration_id: integrationId, slack_channel_id: channelId };
   const slack = await api.get('/v1/integrations/slack');
   if (!slack.ok) return { ok: false, result: APPS_SURFACE.refusal(slack.error, { ...slack.body, call_id: callId }) };
-  const parsed = SlackListBody.safeParse(slack.body);
+  const parsed = getSlackListBody().safeParse(slack.body);
   if (!parsed.success) return { ok: false, result: APPS_SURFACE.refusal(unreadable(), { call_id: callId }) };
   const list = parsed.data.integrations;
   if (list.length === 0) {
@@ -833,7 +892,7 @@ async function resolveSlackTarget(
 
 async function normalizeExactNames(
   api: ApiClient,
-  items: z.output<typeof exactNameItem>[] | undefined,
+  items: z.output<ReturnType<typeof getExactNameItem>>[] | undefined,
   named: Record<string, unknown>[],
   callId: string,
 ): Promise<{ ok: true; names: Array<Record<string, unknown>> | undefined } | { ok: false; result: ToolResult }> {
@@ -864,7 +923,7 @@ async function normalizeExactNames(
   return { ok: true, names: out };
 }
 
-function shapeAttachResults(results: z.output<typeof AddEntitiesBody>['results']): Record<string, unknown>[] {
+function shapeAttachResults(results: z.output<ReturnType<typeof getAddEntitiesBody>>['results']): Record<string, unknown>[] {
   return results.map((row) =>
     defined({
       entity_id: row.entity_id,
@@ -884,41 +943,45 @@ function shapeAttachResults(results: z.output<typeof AddEntitiesBody>['results']
 // 8. arcmira_create_monitor (POST /v1/monitors + optional POST /v1/monitors/{id}/entities)
 // ---------------------------------------------------------------------------
 
-const createMonitorInput = z.object({
-  name: z.string().trim().min(1).max(100).describe('Display name for the new monitor, 1 to 100 characters.'),
-  notify_frequency: z.enum(['realtime', 'hourly', 'daily']).describe('Delivery cadence: realtime (as episodes are analyzed), hourly or daily.'),
-  entities: z
-    .array(z.string().trim().min(2).max(120))
-    .max(20)
-    .optional()
-    .describe('Up to 20 indexed people, companies, brands or products to follow: names as written, or entity ids (ent_ and a number).'),
-  exact_names: z
-    .array(exactNameItem)
-    .max(20)
-    .optional()
-    .describe('Up to 20 exact names not yet in the index (or YouTube channels) to follow in this monitor.'),
-  person_match_mode: z
-    .enum(['mentions', 'appearances', 'both'])
-    .optional()
-    .describe('For person trackers added here: mentions (default), appearances or both.'),
-  notify_emails: z.array(z.string().email()).max(20).optional().describe('Optional email recipients for alerts. Omit to use the account email when no Slack or webhook target is set.'),
-  notify_slack: z.boolean().optional().describe('Enable Slack alert delivery to a connected Slack workspace.'),
-  slack_integration_id: z.string().trim().min(1).max(100).optional().describe('Slack workspace integration id when multiple workspaces are connected.'),
-  slack_channel_id: z.string().trim().min(1).max(100).optional().describe('Slack channel id to deliver alerts to.'),
-  notify_webhook: z.boolean().optional().describe('Enable HMAC-signed webhook delivery for alerts.'),
-  webhook_url: z.string().url().optional().describe('HTTPS destination URL when notify_webhook is true.'),
-  digest_day: z.string().trim().min(1).max(20).optional().describe('Optional digest day name, like monday.'),
-  digest_time: z.string().trim().min(4).max(10).optional().describe('Daily digest send hour as HH:MM in account timezone, like 09:00.'),
-  intent: intentParam,
-});
+const getCreateMonitorInput = lazy(() =>
+  z.object({
+    name: z.string().trim().min(1).max(100).describe('Display name for the new monitor, 1 to 100 characters.'),
+    notify_frequency: z.enum(['realtime', 'hourly', 'daily']).describe('Delivery cadence: realtime (as episodes are analyzed), hourly or daily.'),
+    entities: z
+      .array(z.string().trim().min(2).max(120))
+      .max(20)
+      .optional()
+      .describe('Up to 20 indexed people, companies, brands or products to follow: names as written, or entity ids (ent_ and a number).'),
+    exact_names: z
+      .array(getExactNameItem())
+      .max(20)
+      .optional()
+      .describe('Up to 20 exact names not yet in the index (or YouTube channels) to follow in this monitor.'),
+    person_match_mode: z
+      .enum(['mentions', 'appearances', 'both'])
+      .optional()
+      .describe('For person trackers added here: mentions (default), appearances or both.'),
+    notify_emails: z.array(z.string().email()).max(20).optional().describe('Optional email recipients for alerts. Omit to use the account email when no Slack or webhook target is set.'),
+    notify_slack: z.boolean().optional().describe('Enable Slack alert delivery to a connected Slack workspace.'),
+    slack_integration_id: z.string().trim().min(1).max(100).optional().describe('Slack workspace integration id when multiple workspaces are connected.'),
+    slack_channel_id: z.string().trim().min(1).max(100).optional().describe('Slack channel id to deliver alerts to.'),
+    notify_webhook: z.boolean().optional().describe('Enable HMAC-signed webhook delivery for alerts.'),
+    webhook_url: z.string().url().optional().describe('HTTPS destination URL when notify_webhook is true.'),
+    digest_day: z.string().trim().min(1).max(20).optional().describe('Optional digest day name, like monday.'),
+    digest_time: z.string().trim().min(4).max(10).optional().describe('Daily digest send hour as HH:MM in account timezone, like 09:00.'),
+    intent: intentParam,
+  }),
+);
 
-export const appsCreateMonitorTool: ToolSpec<typeof createMonitorInput> = {
+export const appsCreateMonitorTool: ToolSpec<ReturnType<typeof getCreateMonitorInput>> = {
   name: 'arcmira_create_monitor',
   title: 'Create an Arcmira monitor',
   description:
     'Creates a new Arcmira monitor that sends alerts by email, Slack or webhook whenever tracked people, brands, topics or channels are mentioned on YouTube and podcasts. Resolves entity names before creating and attaches all requested trackers. Each call creates a new monitor; confirm the name, tracked subjects and delivery settings with the user first.',
   annotations: CREATE_MONITOR_ANNOTATIONS,
-  inputSchema: createMonitorInput,
+  get inputSchema() {
+    return getCreateMonitorInput();
+  },
   async run(input, { api, call }) {
     const entityNamed: Record<string, unknown>[] = [];
     const exactNamed: Record<string, unknown>[] = [];
@@ -949,7 +1012,7 @@ export const appsCreateMonitorTool: ToolSpec<typeof createMonitorInput> = {
     });
     const created = await api.post('/v1/monitors', createBody, { idempotencyKey: crypto.randomUUID() });
     if (!created.ok) return APPS_SURFACE.refusal(created.error, defined({ ...created.body, resolved, call_id: call.id }));
-    const parsedCreate = MonitorMutationBody.safeParse(created.body);
+    const parsedCreate = getMonitorMutationBody().safeParse(created.body);
     if (!parsedCreate.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
 
     let attached: Record<string, unknown>[] | undefined;
@@ -965,7 +1028,7 @@ export const appsCreateMonitorTool: ToolSpec<typeof createMonitorInput> = {
       if (!attachAnswer.ok) {
         return APPS_SURFACE.refusal(attachAnswer.error, defined({ ...attachAnswer.body, resolved, call_id: call.id }));
       }
-      const parsedAttach = AddEntitiesBody.safeParse(attachAnswer.body);
+      const parsedAttach = getAddEntitiesBody().safeParse(attachAnswer.body);
       if (parsedAttach.success) attached = shapeAttachResults(parsedAttach.data.results);
     }
 
@@ -983,43 +1046,47 @@ export const appsCreateMonitorTool: ToolSpec<typeof createMonitorInput> = {
 // 9. arcmira_update_monitor (PATCH /v1/monitors/{id} and/or POST /v1/monitors/{id}/entities)
 // ---------------------------------------------------------------------------
 
-const updateMonitorInput = z.object({
-  monitor_id: z.string().trim().min(1).max(100).describe('Monitor id from your account monitors list.'),
-  name: z.string().trim().min(1).max(100).optional().describe('New display name for the monitor.'),
-  paused: z.boolean().optional().describe('Set true to pause alert delivery without deleting the monitor, or false to resume.'),
-  notify_frequency: z.enum(['realtime', 'hourly', 'daily']).optional().describe('Updated delivery cadence: realtime, hourly or daily.'),
-  notify_emails: z.array(z.string().email()).max(20).optional().describe('Updated list of email alert recipients.'),
-  notify_slack: z.boolean().optional().describe('Enable or disable Slack alert delivery.'),
-  slack_integration_id: z.string().trim().min(1).max(100).optional().describe('Slack workspace integration id.'),
-  slack_channel_id: z.string().trim().min(1).max(100).optional().describe('Slack channel id for alerts.'),
-  notify_webhook: z.boolean().optional().describe('Enable or disable webhook alert delivery.'),
-  webhook_url: z.string().url().optional().describe('Updated HTTPS webhook URL.'),
-  digest_day: z.string().trim().min(1).max(20).optional().describe('Updated digest day name.'),
-  digest_time: z.string().trim().min(4).max(10).optional().describe('Updated daily digest send hour as HH:MM.'),
-  add_entities: z
-    .array(z.string().trim().min(2).max(120))
-    .max(20)
-    .optional()
-    .describe('Up to 20 indexed people, companies, brands or products to add to this monitor: names as written, or entity ids.'),
-  add_exact_names: z
-    .array(exactNameItem)
-    .max(20)
-    .optional()
-    .describe('Up to 20 exact names or YouTube channels to add to this monitor.'),
-  person_match_mode: z
-    .enum(['mentions', 'appearances', 'both'])
-    .optional()
-    .describe('For person trackers added here: mentions (default), appearances or both.'),
-  intent: intentParam,
-});
+const getUpdateMonitorInput = lazy(() =>
+  z.object({
+    monitor_id: z.string().trim().min(1).max(100).describe('Monitor id from your account monitors list.'),
+    name: z.string().trim().min(1).max(100).optional().describe('New display name for the monitor.'),
+    paused: z.boolean().optional().describe('Set true to pause alert delivery without deleting the monitor, or false to resume.'),
+    notify_frequency: z.enum(['realtime', 'hourly', 'daily']).optional().describe('Updated delivery cadence: realtime, hourly or daily.'),
+    notify_emails: z.array(z.string().email()).max(20).optional().describe('Updated list of email alert recipients.'),
+    notify_slack: z.boolean().optional().describe('Enable or disable Slack alert delivery.'),
+    slack_integration_id: z.string().trim().min(1).max(100).optional().describe('Slack workspace integration id.'),
+    slack_channel_id: z.string().trim().min(1).max(100).optional().describe('Slack channel id for alerts.'),
+    notify_webhook: z.boolean().optional().describe('Enable or disable webhook alert delivery.'),
+    webhook_url: z.string().url().optional().describe('Updated HTTPS webhook URL.'),
+    digest_day: z.string().trim().min(1).max(20).optional().describe('Updated digest day name.'),
+    digest_time: z.string().trim().min(4).max(10).optional().describe('Updated daily digest send hour as HH:MM.'),
+    add_entities: z
+      .array(z.string().trim().min(2).max(120))
+      .max(20)
+      .optional()
+      .describe('Up to 20 indexed people, companies, brands or products to add to this monitor: names as written, or entity ids.'),
+    add_exact_names: z
+      .array(getExactNameItem())
+      .max(20)
+      .optional()
+      .describe('Up to 20 exact names or YouTube channels to add to this monitor.'),
+    person_match_mode: z
+      .enum(['mentions', 'appearances', 'both'])
+      .optional()
+      .describe('For person trackers added here: mentions (default), appearances or both.'),
+    intent: intentParam,
+  }),
+);
 
-export const appsUpdateMonitorTool: ToolSpec<typeof updateMonitorInput> = {
+export const appsUpdateMonitorTool: ToolSpec<ReturnType<typeof getUpdateMonitorInput>> = {
   name: 'arcmira_update_monitor',
   title: 'Update an Arcmira monitor',
   description:
     'Updates an existing Arcmira monitor: pauses or resumes alert delivery, changes cadence or email, Slack and webhook targets, or adds people, brands, topics or channels to follow. Nothing is deleted. Confirm changes with the user before updating an existing monitor.',
   annotations: UPDATE_MONITOR_ANNOTATIONS,
-  inputSchema: updateMonitorInput,
+  get inputSchema() {
+    return getUpdateMonitorInput();
+  },
   async run(input, { api, call }) {
     const entityNamed: Record<string, unknown>[] = [];
     const exactNamed: Record<string, unknown>[] = [];
@@ -1062,7 +1129,7 @@ export const appsUpdateMonitorTool: ToolSpec<typeof updateMonitorInput> = {
     if (hasPatch) {
       const updated = await api.patch(`/v1/monitors/${encodedId}`, patchBody, { idempotencyKey: crypto.randomUUID() });
       if (!updated.ok) return APPS_SURFACE.refusal(updated.error, defined({ ...updated.body, resolved, call_id: call.id }));
-      const parsedUpdate = MonitorMutationBody.safeParse(updated.body);
+      const parsedUpdate = getMonitorMutationBody().safeParse(updated.body);
       if (!parsedUpdate.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
       monitor = shapeMonitor(parsedUpdate.data.monitor);
     }
@@ -1076,7 +1143,7 @@ export const appsUpdateMonitorTool: ToolSpec<typeof updateMonitorInput> = {
       });
       const attachAnswer = await api.post(`/v1/monitors/${encodedId}/entities`, attachBody, { idempotencyKey: crypto.randomUUID() });
       if (!attachAnswer.ok) return APPS_SURFACE.refusal(attachAnswer.error, defined({ ...attachAnswer.body, resolved, call_id: call.id }));
-      const parsedAttach = AddEntitiesBody.safeParse(attachAnswer.body);
+      const parsedAttach = getAddEntitiesBody().safeParse(attachAnswer.body);
       if (parsedAttach.success) attached = shapeAttachResults(parsedAttach.data.results);
     }
 
