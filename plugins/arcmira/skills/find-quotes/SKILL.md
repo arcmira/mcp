@@ -45,8 +45,7 @@ if (r && !e) return { ask: r.ask };
 const id = ID ?? e.id;
 const assumed = Boolean(r?.suggested), why = r?.suggested?.evidence ?? null;
 const hits = await arcmira.search({ query: "Anthropic IPO", speakerIds: [id], limit: 5 });
-const moments = [];
-for (const c of hits.chunks.slice(0, 2)) {
+const moments = await Promise.all(hits.chunks.slice(0, 2).map(async c => {
   const moment = { episode: c.video_title, show: c.channel_name, date: c.published_at, url: c.watch_url, speakers: c.speakers_by.map(s => s.name) };
   try {
     const t = await arcmira.transcript(c.video_id, { start: Math.max(0, c.start_seconds - 10), end: c.start_seconds + 50 });
@@ -57,8 +56,8 @@ for (const c of hits.chunks.slice(0, 2)) {
     moment.passage = c.text;
     moment.transcript = err.code;
   }
-  moments.push(moment);
-}
+  return moment;
+}));
 return { speaker: { id, name: e?.name ?? null, assumed, why }, as_of: hits.as_of, ...(moments.length ? { moments } : { none: hits.note ?? null }) };
 ```
 

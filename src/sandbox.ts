@@ -116,8 +116,7 @@ export function userModule(code: string): string {
   return `export default async (arcmira, ArcmiraError, console) => {\n${unwrapAsyncWrapper(code)}\n};`;
 }
 
-export function programModule(): string {
-  return `import { createArcmira, ArcmiraError } from './client.js';
+const PROGRAM_MODULE = `import { createArcmira, ArcmiraError } from './client.js';
 import { renderExecution } from './output.js';
 export default {
   async fetch(request, env) {
@@ -127,7 +126,6 @@ export default {
     const getHeaders = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(Response.prototype, 'headers').get);
     const getHeader = Function.prototype.call.bind(Headers.prototype.get);
     const setHeader = Function.prototype.call.bind(Headers.prototype.set);
-    const parse = JSON.parse.bind(JSON);
     const stringifyResult = JSON.stringify.bind(JSON);
     const toNumber = Number;
     const toString = String;
@@ -156,10 +154,11 @@ export default {
       } catch {}
       try {
       const response = await outbound(...args);
-      const read = name => { const raw = getHeader(getHeaders(response), name); return raw !== null && raw !== '' && isFinite(toNumber(raw)) ? toNumber(raw) : null; };
+      const resHeaders = getHeaders(response);
+      const read = name => { const raw = getHeader(resHeaders, name); return raw !== null && raw !== '' && isFinite(toNumber(raw)) ? toNumber(raw) : null; };
       const limit = read('ratelimit-limit'), remaining = read('ratelimit-remaining'), reset = read('ratelimit-reset');
       if (limit !== null && remaining !== null && reset !== null) meter.rate_limit = { limit, remaining, reset };
-      meter.api_build = getHeader(getHeaders(response), 'x-arcmira-build') ?? meter.api_build;
+      meter.api_build = getHeader(resHeaders, 'x-arcmira-build') ?? meter.api_build;
       return response;
       } finally { meter.completed++; }
     };
@@ -175,8 +174,7 @@ export default {
       execution.in_flight = meter.calls - meter.completed;
       execution.calls = execution.in_flight ? null : meter.completed;
       execution.outcome_uncertain = execution.in_flight > 0;
-      const { logs, ...result } = parse(renderExecution(execution));
-      const response = new NativeResponse(stringifyResult({ ...result, lines: logs }));
+      const response = new NativeResponse(renderExecution(execution, { logsKey: 'lines' }));
       const headers = getHeaders(response);
       setHeader(headers, 'content-type', 'application/json');
       setHeader(headers, 'x-execution-calls', toString(meter.calls));
@@ -207,6 +205,9 @@ export default {
     }
   },
 };`;
+
+export function programModule(): string {
+  return PROGRAM_MODULE;
 }
 
 /** Which execute tool a program runs under. The outbound enforces the routes; the client only fails faster. */
@@ -240,6 +241,8 @@ export interface SandboxHost {
 /** An in-isolate render is at most RESULT_CAP characters, and UTF-8 spends at most three bytes on each. */
 export const RESPONSE_BYTE_CAP = 65_536;
 
+const UTF8 = new TextDecoder();
+
 /** The response text, or null when it is over RESPONSE_BYTE_CAP; never buffers more than the cap plus one chunk. */
 async function readCapped(response: Response): Promise<string | null> {
   if (Number(response.headers.get('content-length')) > RESPONSE_BYTE_CAP) {
@@ -259,13 +262,74 @@ async function readCapped(response: Response): Promise<string | null> {
     }
     chunks.push(next.value);
   }
+  if (chunks.length === 0) return '';
+  if (chunks.length === 1) return UTF8.decode(chunks[0]!);
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(bytes);
+  return UTF8.decode(bytes);
+}
+
+const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+/** Fast structural check matching executionSchema without per-call Zod overhead. */
+function parseExecutionBody(raw: unknown): Execution {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Invalid sandbox response');
+  const o = raw as Record<string, unknown>;
+  if (typeof o.ok !== 'boolean' || typeof o.logs_truncated !== 'boolean' || typeof o.outcome_uncertain !== 'boolean') {
+    throw new Error('Invalid sandbox response flags');
+  }
+  if (o.calls !== null && !isNonNegInt(o.calls)) throw new Error('Invalid sandbox calls');
+  if (o.api_build !== null && typeof o.api_build !== 'string') throw new Error('Invalid sandbox api_build');
+  if (o.rate_limit !== null) {
+    if (typeof o.rate_limit !== 'object' || Array.isArray(o.rate_limit)) throw new Error('Invalid sandbox rate_limit');
+    const rl = o.rate_limit as Record<string, unknown>;
+    if (typeof rl.limit !== 'number' || typeof rl.remaining !== 'number' || typeof rl.reset !== 'number') {
+      throw new Error('Invalid sandbox rate_limit fields');
+    }
+  }
+  if (!Array.isArray(o.lines) || !o.lines.every((line) => typeof line === 'string')) throw new Error('Invalid sandbox lines');
+  if (o.truncated !== undefined && typeof o.truncated !== 'boolean') throw new Error('Invalid sandbox truncated');
+  if (o.truncated_arrays !== undefined) {
+    if (!Array.isArray(o.truncated_arrays)) throw new Error('Invalid sandbox truncated_arrays');
+    for (const cut of o.truncated_arrays) {
+      if (typeof cut !== 'object' || cut === null || Array.isArray(cut)) throw new Error('Invalid sandbox truncated_array item');
+      const c = cut as Record<string, unknown>;
+      if (typeof c.path !== 'string' || !Number.isInteger(c.returned) || !Number.isInteger(c.total)) {
+        throw new Error('Invalid sandbox truncated_array fields');
+      }
+    }
+  }
+  if (o.calls_started !== undefined && !isNonNegInt(o.calls_started)) throw new Error('Invalid sandbox calls_started');
+  if (o.in_flight !== undefined && !isNonNegInt(o.in_flight)) throw new Error('Invalid sandbox in_flight');
+  if (o.api_notes !== undefined && !Array.isArray(o.api_notes)) throw new Error('Invalid sandbox api_notes');
+  if (o.routes !== undefined && (!Array.isArray(o.routes) || !o.routes.every((r) => typeof r === 'string'))) {
+    throw new Error('Invalid sandbox routes');
+  }
+  const base = {
+    calls: o.calls as number | null,
+    rate_limit: o.rate_limit as Meter['rate_limit'],
+    api_build: o.api_build as string | null,
+    lines: o.lines as string[],
+    logs_truncated: o.logs_truncated,
+    outcome_uncertain: o.outcome_uncertain,
+    ...(o.truncated !== undefined ? { truncated: o.truncated } : {}),
+    ...(o.truncated_arrays !== undefined ? { truncated_arrays: o.truncated_arrays as Execution['truncated_arrays'] } : {}),
+    ...(o.calls_started !== undefined ? { calls_started: o.calls_started } : {}),
+    ...(o.in_flight !== undefined ? { in_flight: o.in_flight } : {}),
+    ...(o.api_notes !== undefined ? { api_notes: o.api_notes } : {}),
+    ...(o.routes !== undefined ? { routes: o.routes as string[] } : {}),
+  };
+  if (o.ok) return { ...base, ok: true, value: o.value };
+  if (typeof o.error !== 'object' || o.error === null || Array.isArray(o.error)) throw new Error('Invalid sandbox error');
+  const err = o.error as Record<string, unknown>;
+  if (typeof err.name !== 'string' || typeof err.code !== 'string' || typeof err.message !== 'string') {
+    throw new Error('Invalid sandbox error fields');
+  }
+  return { ...base, ok: false, error: err as { name: string; code: string; message: string; [key: string]: unknown } };
 }
 
 /** The sandbox's route log, or an empty list when the header is missing or malformed. Telemetry only. */
@@ -366,7 +430,7 @@ export async function runProgram(host: SandboxHost, code: string): Promise<Execu
           outcome_uncertain: inFlight > 0,
           ...accounting,
         };
-      const execution = executionSchema.parse(JSON.parse(body));
+      const execution = parseExecutionBody(JSON.parse(body));
       return { ...execution, ...accounting, outcome_uncertain: execution.outcome_uncertain || inFlight > 0 };
     })();
     return await Promise.race([run, timeout]);

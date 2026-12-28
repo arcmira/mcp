@@ -8,19 +8,22 @@ Pass each block as one program to the tool its title names, with the names swapp
 
 ```javascript
 const NAMES = ["Linear", "Height"], TOPICS = ["data centers", "datacenters", "data centre"];   // the user's subjects; TOPICS: every spelling of one topic
+const [nameRes, topicRes, { monitors }, { integrations }] = await Promise.all([
+  Promise.all(NAMES.map(n => arcmira.resolve(n))),
+  Promise.all(TOPICS.map(t => arcmira.resolve(t, { type: "topic" }))),
+  arcmira.monitors.list(),
+  arcmira.integrations.slack(),
+]);
 const follow = [], unresolved = [];
-for (const n of NAMES) {
-  const r = await arcmira.resolve(n);
+for (const [i, r] of nameRes.entries()) {
   const e = r.best ?? r.suggested;
   if (e) follow.push({ name: e.name, id: e.id, type: e.type, assumed: Boolean(r.suggested), why: r.suggested?.evidence ?? null });
-  else unresolved.push({ name: n, ask: r.ask ?? null });
+  else unresolved.push({ name: NAMES[i], ask: r.ask ?? null });
 }
-for (const t of TOPICS) {
-  const r = await arcmira.resolve(t, { type: "topic" });
+for (const [i, r] of topicRes.entries()) {
   const e = r.best ?? r.suggested;
-  if (e && !follow.some(f => f.id === e.id)) follow.push({ name: e.name, id: e.id, type: e.type, spelling: t });
+  if (e && !follow.some(f => f.id === e.id)) follow.push({ name: e.name, id: e.id, type: e.type, spelling: TOPICS[i] });
 }
-const [{ monitors }, { integrations }] = await Promise.all([arcmira.monitors.list(), arcmira.integrations.slack()]);
 const existing = await Promise.all(monitors.slice(0, 10).map(async m => ({
   id: m.id, name: m.name, paused: m.paused, frequency: m.notify_frequency, slack: Boolean(m.notify_slack),
   follows: (await arcmira.monitors.trackers(m.id)).trackers.map(t => t.display_name ?? t.entity_name),

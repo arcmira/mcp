@@ -56,3 +56,39 @@ export function counted(request: Request): Counted {
   const init: RequestInit & { duplex: 'half' } = { body, duplex: 'half' };
   return { request: new Request(request, init), over: () => over };
 }
+
+const UTF8 = new TextDecoder();
+
+export type BoundedBody = { over: true } | { over: false; text: string };
+
+/**
+ * Reads a request body once up to BODY_LIMIT bytes without a TransformStream or Request clone.
+ * Cancels the underlying reader as soon as a chunk pushes the byte total past BODY_LIMIT.
+ */
+export async function readBodyBounded(request: Request): Promise<BoundedBody> {
+  const body = request.body;
+  if (body === null) return { over: false, text: '' };
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let seen = 0;
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    const chunk = next.value;
+    seen += chunk.byteLength;
+    if (seen > BODY_LIMIT) {
+      await reader.cancel().catch(() => undefined);
+      return { over: true };
+    }
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return { over: false, text: '' };
+  if (chunks.length === 1) return { over: false, text: UTF8.decode(chunks[0]!) };
+  const bytes = new Uint8Array(seen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { over: false, text: UTF8.decode(bytes) };
+}

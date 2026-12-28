@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ApiClient } from './api.ts';
 import { okResult, type ToolResult } from './result.ts';
-import { CHANNEL_ID, VIDEO_ID } from './sandbox/client.js';
+import { CHANNEL_ID, VIDEO_ID } from './ids.ts';
 import { intentParam } from './telemetry.ts';
 import { APPS_SURFACE, appsPreviewNote, appsSponsorsNote, datesNote } from './surface.ts';
 import { READ_ONLY, date, defined, localError, resolveIds, unreadable } from './read-tools.ts';
@@ -96,11 +96,15 @@ export const appsMentionsTool: ToolSpec<typeof mentionsInput> = {
   annotations: READ_ONLY,
   inputSchema: mentionsInput,
   async run(input, { api, call }) {
-    const named: Record<string, unknown>[] = [];
-    const entity = await resolveIds(api, APPS_SURFACE, 'entity', [input.entity], named, call.id);
+    const entityNamed: Record<string, unknown>[] = [];
+    const channelNamed: Record<string, unknown>[] = [];
+    const [entity, channel] = await Promise.all([
+      resolveIds(api, APPS_SURFACE, 'entity', [input.entity], entityNamed, call.id),
+      resolveIds(api, APPS_SURFACE, 'channel', input.channel ? [input.channel] : undefined, channelNamed, call.id, { channel: true }),
+    ]);
     if (!entity.ok) return entity.result;
-    const channel = await resolveIds(api, APPS_SURFACE, 'channel', input.channel ? [input.channel] : undefined, named, call.id, { channel: true });
     if (!channel.ok) return channel.result;
+    const named = [...entityNamed, ...channelNamed];
     const resolved = named.length ? named : undefined;
     const answer = await api.get('/v1/mentions', {
       entity_id: entity.ids![0],
@@ -380,11 +384,15 @@ export const appsRecommendationsTool: ToolSpec<typeof recommendationsInput> = {
   annotations: READ_ONLY,
   inputSchema: recommendationsInput,
   async run(input, { api, call }) {
-    const named: Record<string, unknown>[] = [];
-    const entity = await resolveIds(api, APPS_SURFACE, 'entity', [input.entity], named, call.id);
+    const entityNamed: Record<string, unknown>[] = [];
+    const channelNamed: Record<string, unknown>[] = [];
+    const [entity, channel] = await Promise.all([
+      resolveIds(api, APPS_SURFACE, 'entity', [input.entity], entityNamed, call.id),
+      resolveIds(api, APPS_SURFACE, 'channel', input.channel ? [input.channel] : undefined, channelNamed, call.id, { channel: true }),
+    ]);
     if (!entity.ok) return entity.result;
-    const channel = await resolveIds(api, APPS_SURFACE, 'channel', input.channel ? [input.channel] : undefined, named, call.id, { channel: true });
     if (!channel.ok) return channel.result;
+    const named = [...entityNamed, ...channelNamed];
     const resolved = named.length ? named : undefined;
     const answer = await api.get('/v1/recommendations', {
       entity_id: entity.ids![0],
@@ -489,18 +497,20 @@ export const appsEpisodesTool: ToolSpec<typeof episodesInput> = {
     if (!channel.ok) return channel.result;
     const channelId = channel.ids![0]!;
     const resolved = named.length ? named : undefined;
-    const videosAnswer = await api.get(`/v1/channels/${channelId}/videos`, {
-      after: input.after,
-      before: input.before,
-      limit: input.limit ?? 10,
-      cursor: input.cursor,
-    });
+    const [videosAnswer, covAnswer] = await Promise.all([
+      api.get(`/v1/channels/${channelId}/videos`, {
+        after: input.after,
+        before: input.before,
+        limit: input.limit ?? 10,
+        cursor: input.cursor,
+      }),
+      input.include_coverage ? api.get(`/v1/channels/${channelId}/coverage`) : Promise.resolve(null),
+    ]);
     if (!videosAnswer.ok) return APPS_SURFACE.refusal(videosAnswer.error, defined({ ...videosAnswer.body, resolved, call_id: call.id }));
     const parsed = EpisodesBody.safeParse(videosAnswer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
     let coverage: Record<string, unknown> | undefined;
-    if (input.include_coverage) {
-      const covAnswer = await api.get(`/v1/channels/${channelId}/coverage`);
+    if (covAnswer !== null) {
       if (!covAnswer.ok) return APPS_SURFACE.refusal(covAnswer.error, defined({ ...covAnswer.body, resolved, call_id: call.id }));
       const covParsed = CoverageBody.safeParse(covAnswer.body);
       if (covParsed.success) {
@@ -615,14 +625,17 @@ export const appsListMonitorsTool: ToolSpec<typeof listMonitorsInput> = {
   annotations: READ_ONLY_ACCOUNT,
   inputSchema: listMonitorsInput,
   async run(input, { api, call }) {
-    const monitorsAnswer = await api.get('/v1/monitors');
+    const [monitorsAnswer, trackersAnswer, slackAnswer] = await Promise.all([
+      api.get('/v1/monitors'),
+      input.monitor_id ? api.get(`/v1/monitors/${encodeURIComponent(input.monitor_id)}/trackers`) : Promise.resolve(null),
+      input.include_slack ? api.get('/v1/integrations/slack') : Promise.resolve(null),
+    ]);
     if (!monitorsAnswer.ok) return APPS_SURFACE.refusal(monitorsAnswer.error, defined({ ...monitorsAnswer.body, call_id: call.id }));
     const parsed = MonitorListBody.safeParse(monitorsAnswer.body);
     if (!parsed.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
 
     let trackers: Record<string, unknown>[] | undefined;
-    if (input.monitor_id) {
-      const trackersAnswer = await api.get(`/v1/monitors/${encodeURIComponent(input.monitor_id)}/trackers`);
+    if (trackersAnswer !== null) {
       if (!trackersAnswer.ok) return APPS_SURFACE.refusal(trackersAnswer.error, defined({ ...trackersAnswer.body, call_id: call.id }));
       const parsedTrackers = TrackersBody.safeParse(trackersAnswer.body);
       if (!parsedTrackers.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
@@ -639,8 +652,7 @@ export const appsListMonitorsTool: ToolSpec<typeof listMonitorsInput> = {
     }
 
     let slack_workspaces: Record<string, unknown>[] | undefined;
-    if (input.include_slack) {
-      const slackAnswer = await api.get('/v1/integrations/slack');
+    if (slackAnswer !== null) {
       if (!slackAnswer.ok) return APPS_SURFACE.refusal(slackAnswer.error, defined({ ...slackAnswer.body, call_id: call.id }));
       const parsedSlack = SlackListBody.safeParse(slackAnswer.body);
       if (!parsedSlack.success) return APPS_SURFACE.refusal(unreadable(), { call_id: call.id });
@@ -826,19 +838,26 @@ async function normalizeExactNames(
   callId: string,
 ): Promise<{ ok: true; names: Array<Record<string, unknown>> | undefined } | { ok: false; result: ToolResult }> {
   if (!items?.length) return { ok: true, names: undefined };
+  const resolvedItems = await Promise.all(
+    items.map(async (item) => {
+      if (item.type === 'channel' && !CHANNEL_ID.test(item.name)) {
+        const localNamed: Record<string, unknown>[] = [];
+        const resolved = await resolveIds(api, APPS_SURFACE, 'channel', [item.name], localNamed, callId, { channel: true });
+        if (!resolved.ok) return resolved;
+        return { ok: true as const, item, targetName: resolved.ids![0]!, localNamed };
+      }
+      return { ok: true as const, item, targetName: item.name, localNamed: [] as Record<string, unknown>[] };
+    }),
+  );
   const out: Array<Record<string, unknown>> = [];
-  for (const item of items) {
-    let targetName = item.name;
-    if (item.type === 'channel' && !CHANNEL_ID.test(targetName)) {
-      const resolved = await resolveIds(api, APPS_SURFACE, 'channel', [targetName], named, callId, { channel: true });
-      if (!resolved.ok) return resolved;
-      targetName = resolved.ids![0]!;
-    }
+  for (const res of resolvedItems) {
+    if (!res.ok) return res;
+    if (res.localNamed.length) named.push(...res.localNamed);
     out.push(
       defined({
-        name: targetName,
-        type: item.type,
-        person_match_mode: item.type === 'person' ? item.person_match_mode : undefined,
+        name: res.targetName,
+        type: res.item.type,
+        person_match_mode: res.item.type === 'person' ? res.item.person_match_mode : undefined,
       }),
     );
   }
@@ -901,14 +920,18 @@ export const appsCreateMonitorTool: ToolSpec<typeof createMonitorInput> = {
   annotations: CREATE_MONITOR_ANNOTATIONS,
   inputSchema: createMonitorInput,
   async run(input, { api, call }) {
-    const named: Record<string, unknown>[] = [];
-    const entityIds = await resolveIds(api, APPS_SURFACE, 'entities', input.entities, named, call.id);
+    const entityNamed: Record<string, unknown>[] = [];
+    const exactNamed: Record<string, unknown>[] = [];
+    const [entityIds, exactNames, slack] = await Promise.all([
+      resolveIds(api, APPS_SURFACE, 'entities', input.entities, entityNamed, call.id),
+      normalizeExactNames(api, input.exact_names, exactNamed, call.id),
+      resolveSlackTarget(api, call.id, input.notify_slack, input.slack_integration_id, input.slack_channel_id),
+    ]);
     if (!entityIds.ok) return entityIds.result;
-    const exactNames = await normalizeExactNames(api, input.exact_names, named, call.id);
     if (!exactNames.ok) return exactNames.result;
-    const slack = await resolveSlackTarget(api, call.id, input.notify_slack, input.slack_integration_id, input.slack_channel_id);
     if (!slack.ok) return slack.result;
 
+    const named = [...entityNamed, ...exactNamed];
     const resolved = named.length ? named : undefined;
     const totalTrackers = (entityIds.ids?.length ?? 0) + (exactNames.names?.length ?? 0);
     const createBody = defined({
@@ -998,13 +1021,18 @@ export const appsUpdateMonitorTool: ToolSpec<typeof updateMonitorInput> = {
   annotations: UPDATE_MONITOR_ANNOTATIONS,
   inputSchema: updateMonitorInput,
   async run(input, { api, call }) {
-    const named: Record<string, unknown>[] = [];
-    const entityIds = await resolveIds(api, APPS_SURFACE, 'add_entities', input.add_entities, named, call.id);
+    const entityNamed: Record<string, unknown>[] = [];
+    const exactNamed: Record<string, unknown>[] = [];
+    const [entityIds, exactNames, slack] = await Promise.all([
+      resolveIds(api, APPS_SURFACE, 'add_entities', input.add_entities, entityNamed, call.id),
+      normalizeExactNames(api, input.add_exact_names, exactNamed, call.id),
+      resolveSlackTarget(api, call.id, input.notify_slack, input.slack_integration_id, input.slack_channel_id),
+    ]);
     if (!entityIds.ok) return entityIds.result;
-    const exactNames = await normalizeExactNames(api, input.add_exact_names, named, call.id);
     if (!exactNames.ok) return exactNames.result;
-    const slack = await resolveSlackTarget(api, call.id, input.notify_slack, input.slack_integration_id, input.slack_channel_id);
     if (!slack.ok) return slack.result;
+
+    const named = [...entityNamed, ...exactNamed];
 
     const patchBody = defined({
       name: input.name,

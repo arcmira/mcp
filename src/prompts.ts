@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
+import { memoizedStandardSchema } from './schema-cache.ts';
 
 /**
  * Weekly jobs a user picks as a slash command (`/arcmira:weekly-brand-watch` in Claude Code, the + menu in
@@ -115,18 +116,40 @@ export function weeklyJobMessage(job: WeeklyJob, value: string): string {
     .join('\n');
 }
 
+const REGISTERED_JOBS = WEEKLY_JOBS.map((job) => {
+  const rawSchema = z.object({ [job.arg.name]: z.string().optional().describe(job.arg.description) });
+  return {
+    job,
+    rawSchema,
+    argsSchema: memoizedStandardSchema(rawSchema),
+    listEntry: {
+      name: job.name,
+      title: job.title,
+      description: job.description,
+      arguments: [{ name: job.arg.name, description: job.arg.description, required: false }],
+    },
+  };
+});
+
+export const WEEKLY_JOB_LIST = REGISTERED_JOBS.map((entry) => entry.listEntry);
+export const WEEKLY_JOB_BY_NAME = new Map(REGISTERED_JOBS.map((entry) => [entry.job.name, entry]));
+
+export function weeklyJobResult(job: WeeklyJob, args: Record<string, string | undefined>) {
+  return {
+    messages: [{ role: 'user' as const, content: { type: 'text' as const, text: weeklyJobMessage(job, args[job.arg.name] ?? '') } }],
+  };
+}
+
 export function registerWeeklyJobs(server: McpServer): void {
-  for (const job of WEEKLY_JOBS) {
+  for (const { job, argsSchema } of REGISTERED_JOBS) {
     server.registerPrompt(
       job.name,
       {
         title: job.title,
         description: job.description,
-        argsSchema: z.object({ [job.arg.name]: z.string().optional().describe(job.arg.description) }),
+        argsSchema,
       },
-      (args: Record<string, string | undefined>) => ({
-        messages: [{ role: 'user' as const, content: { type: 'text' as const, text: weeklyJobMessage(job, args[job.arg.name] ?? '') } }],
-      }),
+      (args: Record<string, string | undefined>) => weeklyJobResult(job, args),
     );
   }
 }

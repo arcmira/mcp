@@ -8,18 +8,16 @@ import {
   PROTECTED_RESOURCE_PATH,
   authorizationServerMetadata,
   challenge,
-  isOAuthBearer,
-  keyFailure,
-  ownerOf,
+  checkCredential,
   protectedResourceMetadata,
-  tokenIsLive,
 } from './auth.ts';
-import { counted, declaresTooLarge, tooLarge } from './body-limit.ts';
+import { declaresTooLarge, readBodyBounded, tooLarge } from './body-limit.ts';
 import { ICON_PATH, SERVER_CARD_PATHS, serverCardResponse } from './card.ts';
+import { tryFastMcp, validateOriginAndHost } from './fast-mcp.ts';
 import { hostLoadLines } from './host-load.ts';
 import { servesSkillRequest } from './mcp-skills.ts';
 import { OPENAI_APPS_CHALLENGE, OPENAI_APPS_CHALLENGE_PATH } from './openai-challenge.ts';
-import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, createServer, isRetiredTool, retiredToolResult, type CallTag } from './server.ts';
+import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, createServer, isRetiredTool, retiredToolResult, type CallTag, type Caller, type Surface } from './server.ts';
 import { forward, type OutboundProps } from './outbound.ts';
 import type { Access, SandboxHost } from './sandbox.ts';
 import { agentToken, toolCallRecorder } from './telemetry.ts';
@@ -64,13 +62,32 @@ function landing(): Response {
   });
 }
 
-/** The JSON body of a POST, read from a copy so the MCP handler still gets the request whole. Null for any other request. */
-async function bodyOf(request: Request): Promise<unknown> {
-  if (request.method !== 'POST') return null;
-  return request
-    .clone()
-    .json()
-    .catch(() => null);
+interface RequestContext {
+  caller: Caller;
+  deploy: string | null;
+}
+
+const fallbackContext = new WeakMap<Request, RequestContext>();
+const fallbackHandlers = new Map<string, ReturnType<typeof createMcpHandler>>();
+
+function fallbackHandlerFor(surface: Surface, serveSkills: boolean): ReturnType<typeof createMcpHandler> {
+  const key = `${surface.path}:${serveSkills ? '1' : '0'}`;
+  let handler = fallbackHandlers.get(key);
+  if (handler === undefined) {
+    handler = createMcpHandler(
+      (context) => {
+        const req = (context as { requestInfo?: Request } | undefined)?.requestInfo;
+        const bound = req ? fallbackContext.get(req) : undefined;
+        return createServer(bound?.caller ?? { api: null, sandbox: null }, bound?.deploy ?? null, surface, serveSkills);
+      },
+      {
+        route: surface.path,
+        allowedOriginHostnames: BROWSER_ORIGINS,
+      },
+    );
+    fallbackHandlers.set(key, handler);
+  }
+  return handler;
 }
 
 /** A tools/call for a retired tool name, so a host with a cached tool list learns the current tools instead of "not found". */
@@ -116,9 +133,9 @@ export default {
       // The host as the API hears it: the x-arcmira-client header, else the first token of its user agent. A
       // tool call names it from the handshake's clientInfo when this request carried the handshake.
       const client = request.headers.get(CLIENT_HEADER) ?? agentToken(request.headers.get('user-agent'));
-      let failure;
+      let auth;
       try {
-        failure = isOAuthBearer(key) ? ((await tokenIsLive(key, env)) ? null : 'invalid') : await keyFailure(key, env, client);
+        auth = await checkCredential(key, env, client);
       } catch (error) {
         if (!(error instanceof AuthUnavailable)) throw error;
         return Response.json(
@@ -139,36 +156,68 @@ export default {
           },
         );
       }
-      if (failure !== null) return challenge(url.origin, failure, surface.path, listing);
-      // A POST that states a length over the limit is refused before any of its body is read. Every other POST body is read through a counter.
+      if (auth.failure !== null) return challenge(url.origin, auth.failure, surface.path, listing);
+      // A POST that states a length over the limit is refused before any of its body is read.
       if (request.method === 'POST' && declaresTooLarge(request)) return tooLarge();
-      const { request: inbound, over } = request.method === 'POST' ? counted(request) : { request, over: () => false };
-      // Read from a copy and not awaited here: the MCP handler answers a request it refuses, a forbidden Origin for one, before its body ends.
-      const message = bodyOf(inbound);
+      // Host and Origin checks run before reading the body, so a forbidden Origin is answered without waiting for the stream.
+      const rejected = validateOriginAndHost(request, url, BROWSER_ORIGINS);
+      if (rejected !== null) {
+        if (request.method === 'POST' && request.body !== null) {
+          void readBodyBounded(request).catch(() => undefined);
+        }
+        return rejected;
+      }
+      let parsedBody: unknown = undefined;
+      let rawText: string | undefined;
+      if (request.method === 'POST') {
+        const read = await readBodyBounded(request);
+        if (read.over) return tooLarge();
+        rawText = read.text;
+        if (rawText.length > 0) {
+          try {
+            parsedBody = JSON.parse(rawText);
+          } catch {
+            // Invalid JSON falls through to the SDK handler for its exact -32700 parse error response.
+          }
+        }
+      }
       // The retired names were /mcp tools; /mcp/apps never served them.
-      const retired = surface.path === MCP_PATH ? retiredCall(await message) : null;
+      const retired = surface.path === MCP_PATH ? retiredCall(parsedBody ?? null) : null;
       if (retired !== null) return retired;
       const deploy = env.CF_VERSION_METADATA?.id ?? null;
-      const record = toolCallRecorder(env, ctx, request, key);
       const serveSkills = surface.path === MCP_PATH && !request.headers.has(FILE_SKILLS_HEADER);
-      const response = await createMcpHandler(() => createServer({ api: (call) => createApiClient(env, key, { ...call, client: call.client ?? client }, listing), sandbox: sandboxFor(env, ctx, key, client, listing), record }, deploy, surface, serveSkills), {
-        route: surface.path,
-        allowedOriginHostnames: BROWSER_ORIGINS,
-      })(inbound, env, ctx);
-      // The counter ended this body, so the answer is 413. Only the handler's 403 stands, because it refuses an Origin or a Host before it reads the body.
-      if (over() && response.status !== 403) return tooLarge();
+      let cachedRecord: ReturnType<typeof toolCallRecorder> | undefined;
+      const caller: Caller = {
+        api: (call) => createApiClient(env, key, { ...call, client: call.client ?? client }, listing),
+        sandbox: env.LOADER ? sandboxFor(env, ctx, key, client, listing) : null,
+        record: (entry, call) => (cachedRecord ??= toolCallRecorder(env, ctx, request, key))(entry, call),
+      };
+      let response = await tryFastMcp(request, parsedBody, surface, serveSkills, deploy, caller);
+      if (response === null) {
+        const handler = fallbackHandlerFor(surface, serveSkills);
+        const forwardRequest =
+          request.method === 'POST' && parsedBody === undefined
+            ? new Request(request.url, { method: 'POST', headers: request.headers, body: rawText ?? '' })
+            : request;
+        fallbackContext.set(forwardRequest, { caller, deploy });
+        response =
+          parsedBody !== undefined
+            ? await handler.fetch(forwardRequest, { parsedBody })
+            : await handler(forwardRequest, env, ctx);
+      }
       // A host-load line is written after the handler accepted the request, and never delays or changes the answer.
-      if (response.ok) {
+      if (response.ok && parsedBody !== undefined) {
         try {
-          const owner = ownerOf(key) ?? { account_id: null, user_id: null, oauth_client_id: null };
+          const owner = auth.owner ?? { account_id: null, user_id: null, oauth_client_id: null };
           const context = { ...owner, client: request.headers.get(CLIENT_HEADER), agent: agentToken(request.headers.get('user-agent')), release: pkg.version, deploy, path: surface.path, listing };
-          ctx.waitUntil(
-            message
-              .then((body) => {
-                for (const line of hostLoadLines(body, context, serveSkills ? servesSkillRequest : undefined)) console.log(JSON.stringify(line));
-              })
-              .catch(() => undefined),
-          );
+          const lines = hostLoadLines(parsedBody, context, serveSkills ? servesSkillRequest : undefined);
+          if (lines.length > 0) {
+            ctx.waitUntil(
+              Promise.resolve().then(() => {
+                for (const line of lines) console.log(JSON.stringify(line));
+              }),
+            );
+          }
         } catch {
           // A log line never changes what the host gets.
         }

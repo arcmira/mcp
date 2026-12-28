@@ -168,10 +168,32 @@ function dateWindow(after, before, afterParam = 'after', beforeParam = 'before')
   return { after: afterBound, before: beforeBound };
 }
 
+const ALLOWED_OPTIONS_CACHE = new Map();
+
+function allowedOptionsFor(signature) {
+  let entry = ALLOWED_OPTIONS_CACHE.get(signature);
+  if (entry === undefined) {
+    const allowed = new Set();
+    const allowedList = [];
+    for (const m of signature.matchAll(/\{([^}]*)\}/g)) {
+      for (const raw of m[1].split(',')) {
+        const key = raw.trim().replace(/\?$/, '');
+        if (key) {
+          allowed.add(key);
+          allowedList.push(key);
+        }
+      }
+    }
+    entry = { allowed, allowedList };
+    ALLOWED_OPTIONS_CACHE.set(signature, entry);
+  }
+  return entry;
+}
+
 /** The options object of a call, refusing any key the signature does not name: a misspelled after or before would otherwise drop the window silently. */
 function needOptions(method, value, signature) {
-  const allowedList = [...signature.matchAll(/\{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((k) => k.trim().replace(/\?$/, ''))).filter(Boolean);
   if (value === undefined) return {};
+  const { allowed, allowedList } = allowedOptionsFor(signature);
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw preflightError(`arcmira.${method} takes one options object, got ${JSON.stringify(value)}. Call it as ${signature}.`, 'invalid_request', {
       param: 'options',
@@ -180,9 +202,13 @@ function needOptions(method, value, signature) {
       example: signature,
     });
   }
-  const allowed = new Set(allowedList);
-  const unknown = Object.keys(value).filter((key) => !allowed.has(key));
-  if (unknown.length > 0) {
+  let unknown;
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key) && !allowed.has(key)) {
+      (unknown ??= []).push(key);
+    }
+  }
+  if (unknown !== undefined) {
     throw preflightError(`arcmira.${method} does not take ${unknown.join(', ')}. Call it as ${signature}.`, 'invalid_request', {
       param: unknown[0],
       received: unknown.length === 1 ? unknown[0] : unknown,
@@ -253,8 +279,14 @@ function needMonitorId(value) {
   return encodeURIComponent(value);
 }
 
+const MONITOR_SIGNATURES = new Map([
+  ['monitors.create', `arcmira.monitors.create({ ${MONITOR_CREATE_FIELDS.map((k) => `${k}?`).join(', ')} })`],
+  ['monitors.update', `arcmira.monitors.update({ ${MONITOR_UPDATE_FIELDS.map((k) => `${k}?`).join(', ')} })`],
+]);
+
 function monitorFields(method, value, allowed) {
-  const fields = needOptions(method, value, `arcmira.${method}({ ${allowed.map((k) => `${k}?`).join(', ')} })`);
+  const signature = MONITOR_SIGNATURES.get(method) ?? `arcmira.${method}({ ${allowed.map((k) => `${k}?`).join(', ')} })`;
+  const fields = needOptions(method, value, signature);
   if (fields.name !== undefined && (typeof fields.name !== 'string' || fields.name.trim() === '' || fields.name.trim().length > 100)) {
     throw preflightError(`arcmira.${method} name must be 1 to 100 characters, got ${JSON.stringify(fields.name)}.`, 'invalid_request', {
       param: 'name',
@@ -292,7 +324,11 @@ function monitorFields(method, value, allowed) {
       });
     }
   }
-  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+  const out = {};
+  for (const key in fields) {
+    if (Object.prototype.hasOwnProperty.call(fields, key) && fields[key] !== undefined) out[key] = fields[key];
+  }
+  return out;
 }
 
 /**
@@ -347,11 +383,14 @@ export function createArcmira({ base, fetch: doFetch = globalThis.fetch, maxCall
         : { redirect: 'manual', headers: { accept: 'application/json' } },
     );
     const body = await res.json().catch(() => null);
-    const limit = Number(res.headers.get('ratelimit-limit'));
-    const remaining = Number(res.headers.get('ratelimit-remaining'));
-    const reset = Number(res.headers.get('ratelimit-reset'));
-    if (Number.isFinite(limit) && Number.isFinite(remaining) && Number.isFinite(reset) && res.headers.get('ratelimit-limit') !== null) {
-      meter.rate_limit = { limit, remaining, reset };
+    const limitRaw = res.headers.get('ratelimit-limit');
+    if (limitRaw !== null) {
+      const limit = Number(limitRaw);
+      const remaining = Number(res.headers.get('ratelimit-remaining'));
+      const reset = Number(res.headers.get('ratelimit-reset'));
+      if (Number.isFinite(limit) && Number.isFinite(remaining) && Number.isFinite(reset)) {
+        meter.rate_limit = { limit, remaining, reset };
+      }
     }
     meter.api_build = res.headers.get('x-arcmira-build') ?? meter.api_build;
     onCall?.({ method: send ? (send.method ?? 'POST') : 'GET', path, query, body: send?.body, status: res.status, ms: Date.now() - started });

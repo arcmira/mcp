@@ -38,6 +38,7 @@ const LISTING_TAG = /^[a-z0-9][a-z0-9-]{0,39}$/;
  * not shaped like a tag. The API decides which tags it knows; this only keeps free text out of a header and a URL.
  */
 export function listingOf(url: URL): string | null {
+  if (!url.search || !url.search.includes('listing=')) return null;
   const values = url.searchParams.getAll(LISTING_PARAM);
   return values.length === 1 && LISTING_TAG.test(values[0]!) ? values[0]! : null;
 }
@@ -114,18 +115,21 @@ export interface ApiClient {
   rateLimit(): RateLimit | null;
 }
 
+function readNumericHeader(headers: Headers, name: string): number | null {
+  const value = headers.get(name);
+  if (value === null || value.trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** Reads the three RateLimit headers, or null unless all three are numbers. */
 export function rateLimitOf(headers: Headers): RateLimit | null {
-  const read = (name: string): number | null => {
-    const value = headers.get(name);
-    if (value === null || value.trim() === '') return null;
-    const n = Number(value);
-    return Number.isFinite(n) ? n : null;
-  };
-  const limit = read('ratelimit-limit');
-  const remaining = read('ratelimit-remaining');
-  const reset = read('ratelimit-reset');
-  return limit === null || remaining === null || reset === null ? null : { limit, remaining, reset };
+  const limit = readNumericHeader(headers, 'ratelimit-limit');
+  if (limit === null) return null;
+  const remaining = readNumericHeader(headers, 'ratelimit-remaining');
+  if (remaining === null) return null;
+  const reset = readNumericHeader(headers, 'ratelimit-reset');
+  return reset === null ? null : { limit, remaining, reset };
 }
 
 const CREDENTIAL_MESSAGES: Record<CredentialFailure, string> = {
@@ -193,10 +197,20 @@ function legacyErrorMessage(value: unknown): string | null {
  * what this one sends.
  */
 export function createApiClient(env: Env, apiKey: string, call: ApiCall | null = null, listing: string | null = null): ApiClient {
-  const base = (env.ARCMIRA_API_BASE ?? DEFAULT_API_BASE).replace(/\/$/, '');
+  const rawBase = env.ARCMIRA_API_BASE ?? DEFAULT_API_BASE;
+  const base = rawBase.endsWith('/') ? rawBase.slice(0, -1) : rawBase;
   let latest: RateLimit | null = null;
   let build: string | null = null;
   const routes: string[] = [];
+  const baseHeaders: Record<string, string> = {
+    authorization: `Bearer ${apiKey}`,
+    accept: 'application/json',
+    'user-agent': USER_AGENT,
+    ...(call?.client ? { [CLIENT_HEADER]: call.client.slice(0, 120) } : {}),
+    ...(call ? { [CALL_HEADER]: call.id, [TOOL_HEADER]: call.tool } : {}),
+    ...(call?.readOnly ? { [READ_ONLY_HEADER]: '1' } : {}),
+    ...(listing ? { [LISTING_HEADER]: listing } : {}),
+  };
   return {
     rateLimit: () => latest,
     upstreamBuild: () => build,
@@ -226,17 +240,13 @@ export function createApiClient(env: Env, apiKey: string, call: ApiCall | null =
       signal: AbortSignal.timeout(30_000),
       method: send ? send.method : 'GET',
       ...(send ? { body: JSON.stringify(send.body) } : {}),
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        ...(send ? { 'content-type': 'application/json' } : {}),
-        ...(send?.idempotency_key ? { 'idempotency-key': send.idempotency_key } : {}),
-        accept: 'application/json',
-        'user-agent': USER_AGENT,
-        ...(call?.client ? { [CLIENT_HEADER]: call.client.slice(0, 120) } : {}),
-        ...(call ? { [CALL_HEADER]: call.id, [TOOL_HEADER]: call.tool } : {}),
-        ...(call?.readOnly ? { [READ_ONLY_HEADER]: '1' } : {}),
-        ...(listing ? { [LISTING_HEADER]: listing } : {}),
-      },
+      headers: send
+        ? {
+            ...baseHeaders,
+            'content-type': 'application/json',
+            ...(send.idempotency_key ? { 'idempotency-key': send.idempotency_key } : {}),
+          }
+        : baseHeaders,
     }).catch(() =>
       Response.json(
         {

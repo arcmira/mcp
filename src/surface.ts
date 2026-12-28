@@ -47,14 +47,21 @@ const YOUTUBE_WATCH = /^(?:https?:\/\/)?(?:www\.)?youtube\.com\/watch\?/i;
 /** A link to the second a passage was said: YouTube's watch page or Arcmira's, which embeds YouTube's player. */
 const WATCH_LINK = /^https:\/\/(?:www\.)?(?:youtube|arcmira)\.com\/watch\?(\S*)$/;
 /** A watch link's own parameters, the video and the second it opens at, each passed unchecked once. */
-const WATCH_PARAM: ReadonlyMap<string, RegExp> = new Map([
-  ['v', /^[\w-]{11}$/],
-  ['t', /^\d+(?:\.\d+)?s?$/],
-]);
+const WATCH_V = /^[\w-]{11}$/;
+const WATCH_T = /^\d+(?:\.\d+)?s?$/;
 
 /** True when `text` names a plan or an offer, or carries a link other than a YouTube watch link with plain parameters. */
-const offers = (text: string): boolean =>
-  OFFER.test(text) || [...text.matchAll(LINK)].some(([link]) => !YOUTUBE_WATCH.test(link) || queryOffers(link.slice(link.indexOf('?') + 1)));
+function offers(text: string): boolean {
+  if (OFFER.test(text)) return true;
+  if (!text.includes('.')) return false;
+  LINK.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = LINK.exec(text)) !== null) {
+    const link = match[0]!;
+    if (!YOUTUBE_WATCH.test(link) || queryOffers(link.slice(link.indexOf('?') + 1))) return true;
+  }
+  return false;
+}
 
 /** `part` decoded; undefined when it does not decode, which no link the API builds does. */
 const decoded = (part: string) => {
@@ -67,31 +74,46 @@ const decoded = (part: string) => {
 
 /** True when a watch link's query, besides its first v and t, names an offer, carries another link or does not decode. */
 function queryOffers(query: string): boolean {
-  const passed = new Set<string>();
-  return query.split('&').some((part) => {
-    if (part === '') return false;
-    const [key = '', value = ''] = part.split(/=(.*)/s);
-    if (!passed.has(key) && WATCH_PARAM.get(key)?.test(value)) {
-      passed.add(key);
-      return false;
+  if (query.length === 0) return false;
+  let seenV = false;
+  let seenT = false;
+  const parts = query.split('&');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (part === '') continue;
+    const eq = part.indexOf('=');
+    const key = eq < 0 ? part : part.slice(0, eq);
+    const value = eq < 0 ? '' : part.slice(eq + 1);
+    if (key === 'v' && !seenV && WATCH_V.test(value)) {
+      seenV = true;
+      continue;
+    }
+    if (key === 't' && !seenT && WATCH_T.test(value)) {
+      seenT = true;
+      continue;
     }
     const text = decoded(part);
-    return text === undefined || offers(text);
-  });
+    if (text === undefined || offers(text)) return true;
+  }
+  return false;
 }
 
 /** `url` when it is a watch link whose other parameters, decoded, name no plan, offer or other link. */
 function watchLink(url: string | null | undefined): string | undefined {
-  const query = url?.match(WATCH_LINK)?.[1];
-  return query === undefined || queryOffers(query) ? undefined : url!;
+  if (!url) return undefined;
+  const query = url.match(WATCH_LINK)?.[1];
+  return query === undefined || queryOffers(query) ? undefined : url;
 }
 
 /** The sentences of `text` that name no plan, offer or other link; undefined when none is left. */
 export function planFree(text: string | null | undefined): string | undefined {
-  const kept = (text ?? '')
-    .split(/(?<=[.!?])\s+/)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence !== '' && !offers(sentence));
+  if (!text) return undefined;
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  const kept: string[] = [];
+  for (let i = 0; i < sentences.length; i++) {
+    const sentence = sentences[i]!.trim();
+    if (sentence !== '' && !offers(sentence)) kept.push(sentence);
+  }
   return kept.length > 0 ? kept.join(' ') : undefined;
 }
 
@@ -141,8 +163,15 @@ const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 const day = (value: unknown): string | undefined => (typeof value === 'string' && value.length >= 10 ? value.slice(0, 10) : undefined);
-const pick = (from: Record<string, unknown>, keys: readonly string[]) =>
-  Object.fromEntries(keys.filter((key) => from[key] !== undefined && from[key] !== null).map((key) => [key, from[key]]));
+function pick(from: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    const val = from[key];
+    if (val !== undefined && val !== null) out[key] = val;
+  }
+  return out;
+}
 const knownFields = (body: unknown, fields: readonly string[]) => {
   const from = record(body);
   return from && pick(from, fields);
@@ -273,10 +302,12 @@ const flag: Shape = (value) => (typeof value === 'boolean' ? value : undefined);
 function shaped(value: unknown, fields: Readonly<Record<string, Shape>>): Record<string, unknown> | undefined {
   const from = record(value);
   if (!from) return undefined;
-  const kept = Object.entries(fields)
-    .map(([key, shape]) => [key, shape(from[key])] as const)
-    .filter(([, inner]) => inner !== undefined);
-  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+  let out: Record<string, unknown> | undefined;
+  for (const key in fields) {
+    const inner = fields[key]!(from[key]);
+    if (inner !== undefined) (out ??= {})[key] = inner;
+  }
+  return out;
 }
 
 const rows =
@@ -295,9 +326,13 @@ const APPS_DETAILS: Readonly<Record<string, Shape>> = {
 };
 
 function appsError(error: ApiErrorBody, details: Record<string, unknown> = {}): ApiErrorBody {
-  const kept = Object.fromEntries(
-    Object.entries(pick(error as unknown as Record<string, unknown>, APPS_ERROR_FIELDS)).filter(([, value]) => typeof value !== 'string' || plain(value)),
-  );
+  const src = error as unknown as Record<string, unknown>;
+  const kept: Record<string, unknown> = {};
+  for (let i = 0; i < APPS_ERROR_FIELDS.length; i++) {
+    const key = APPS_ERROR_FIELDS[i]!;
+    const value = src[key];
+    if (value !== undefined && value !== null && (typeof value !== 'string' || plain(value))) kept[key] = value;
+  }
   const code = APPS_CODES[error.code] ?? plain(error.code) ?? 'not_available';
   return {
     ...kept,

@@ -25,6 +25,20 @@ export class AuthUnavailable extends Error {
   }
 }
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 2_000;
+
+function cachePut(map: Map<string, Live>, key: string, entry: Live, now: number): void {
+  if (map.size >= MAX_CACHE_ENTRIES && !map.has(key)) {
+    for (const [k, v] of map) {
+      if (v.until <= now) map.delete(k);
+    }
+    if (map.size >= MAX_CACHE_ENTRIES) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  }
+  map.set(key, entry);
+}
 
 /**
  * The scopes each MCP path asks for at sign-in. Hosts request every scope a path lists, and the consent screen
@@ -36,7 +50,8 @@ const SERVER_SCOPES = ['openid', 'profile', 'email', 'offline_access', 'read', '
 const APPS_SCOPES = ['read', 'offline_access', 'recommendations:read', 'monitors:write', 'trackers:write'];
 
 export function apiBase(env: Env): string {
-  return (env.ARCMIRA_API_BASE ?? DEFAULT_API_BASE).replace(/\/$/, '');
+  const raw = env.ARCMIRA_API_BASE ?? DEFAULT_API_BASE;
+  return raw.endsWith('/') ? raw.slice(0, -1) : raw;
 }
 
 /**
@@ -155,7 +170,7 @@ export async function tokenIsLive(token: string, env: Env, now = Date.now()): Pr
   const expiry = row.accessTokenExpiresAt === undefined ? Number.NaN : new Date(row.accessTokenExpiresAt).getTime();
   const until = Math.min(now + CACHE_TTL_MS, Number.isFinite(expiry) ? expiry : now + CACHE_TTL_MS);
   if (until <= now) return false;
-  live.set(token, { until, owner: { account_id: null, user_id: text(row.userId), oauth_client_id: text(row.clientId) } });
+  cachePut(live, token, { until, owner: { account_id: null, user_id: text(row.userId), oauth_client_id: text(row.clientId) } }, now);
   return true;
 }
 
@@ -199,8 +214,24 @@ export async function keyFailure(key: string, env: Env, client: string | null = 
     throw new AuthUnavailable(response.status === 429 ? 429 : 503, response.headers.get('retry-after'));
   if (!response.ok) return null;
   const me = (await response.json().catch(() => null)) as { account?: { id?: unknown } } | null;
-  liveKeys.set(key, { until: now + CACHE_TTL_MS, owner: { account_id: text(me?.account?.id), user_id: null, oauth_client_id: null } });
+  cachePut(liveKeys, key, { until: now + CACHE_TTL_MS, owner: { account_id: text(me?.account?.id), user_id: null, oauth_client_id: null } }, now);
   return null;
+}
+
+/** Validates either an OAuth bearer or an Arcmira account key in one lookup, returning both verdict and cached owner. */
+export async function checkCredential(
+  key: string,
+  env: Env,
+  client: string | null = null,
+  now = Date.now(),
+): Promise<{ failure: CredentialFailure | null; owner: Owner | null }> {
+  const oauth = isOAuthBearer(key);
+  const map = oauth ? live : liveKeys;
+  const cached = map.get(key);
+  if (cached !== undefined && cached.until > now) return { failure: null, owner: cached.owner };
+  const failure = oauth ? ((await tokenIsLive(key, env, now)) ? null : 'invalid') : await keyFailure(key, env, client, now);
+  if (failure !== null) return { failure, owner: null };
+  return { failure: null, owner: map.get(key)?.owner ?? null };
 }
 
 /** The owner of a credential the last check admitted, while that check is still cached. Null for any other. */

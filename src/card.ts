@@ -1,9 +1,9 @@
 import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
-import { z } from 'zod';
 import pkg from '../package.json' with { type: 'json' };
 import server from '../server.json' with { type: 'json' };
 import { DEFAULT_API_BASE, SRC } from './api.ts';
 import { PROTECTED_RESOURCE_PATH } from './auth.ts';
+import { inputJsonSchema } from './schema-cache.ts';
 import { TOOLS } from './tools.ts';
 import { SHORT_GUIDE } from './reference.ts';
 
@@ -18,6 +18,36 @@ export const SERVER_CARD_PATHS: ReadonlySet<string> = new Set(['/.well-known/mcp
 /** Served by the Workers assets binding from public/; the square icon every directory asks for. */
 export const ICON_PATH = '/icon.png';
 
+const CARD_REMOTES = server.remotes.map((remote) => ({ ...remote, supportedProtocolVersions: SUPPORTED_PROTOCOL_VERSIONS }));
+const CARD_SERVER_INFO = { name: 'arcmira', version: pkg.version } as const;
+const CARD_BEARER = { header: 'Authorization', description: server.remotes[0].headers[0].description } as const;
+const CARD_SIGN_UP = {
+  method: 'POST',
+  url: `${DEFAULT_API_BASE}/v1/signups?src=${SRC}`,
+  description: 'Mails a six digit code to an email address. POST that code to /v1/signups/verify for a free account key.',
+} as const;
+const CARD_HEADERS = new Headers({
+  'content-type': 'application/json',
+  'cache-control': 'public, max-age=3600',
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET',
+});
+
+let cachedCardTools: ReadonlyArray<Record<string, unknown>> | null = null;
+function cardTools(): ReadonlyArray<Record<string, unknown>> {
+  return (cachedCardTools ??= TOOLS.map((tool) => ({
+    name: tool.name,
+    title: tool.title,
+    description: tool.description,
+    inputSchema: inputJsonSchema(tool.inputSchema),
+    annotations: { ...tool.annotations, title: tool.title },
+    ...(tool._meta ? { _meta: tool._meta } : {}),
+  })));
+}
+
+const MAX_CACHED_ORIGINS = 16;
+const cardJsonByOrigin = new Map<string, string>();
+
 export function serverCard(origin: string): Record<string, unknown> {
   return {
     $schema: server.$schema,
@@ -28,33 +58,29 @@ export function serverCard(origin: string): Record<string, unknown> {
     websiteUrl: server.websiteUrl,
     repository: server.repository,
     icons: [{ src: `${origin}${ICON_PATH}`, mimeType: 'image/png', sizes: ['512x512'] }],
-    remotes: server.remotes.map((remote) => ({ ...remote, supportedProtocolVersions: SUPPORTED_PROTOCOL_VERSIONS })),
-    serverInfo: { name: 'arcmira', version: pkg.version },
+    remotes: CARD_REMOTES,
+    serverInfo: CARD_SERVER_INFO,
     authentication: {
       required: true,
       schemes: ['oauth2', 'bearer'],
       oauth2: { protectedResourceMetadata: `${origin}${PROTECTED_RESOURCE_PATH}` },
-      bearer: { header: 'Authorization', description: server.remotes[0].headers[0].description },
-      signUp: { method: 'POST', url: `${DEFAULT_API_BASE}/v1/signups?src=${SRC}`, description: 'Mails a six digit code to an email address. POST that code to /v1/signups/verify for a free account key.' },
+      bearer: CARD_BEARER,
+      signUp: CARD_SIGN_UP,
     },
     instructions: SHORT_GUIDE,
-    tools: TOOLS.map((tool) => ({
-      name: tool.name,
-      title: tool.title,
-      description: tool.description,
-      inputSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }),
-      annotations: { ...tool.annotations, title: tool.title },
-      ...(tool._meta ? { _meta: tool._meta } : {}),
-    })),
+    tools: cardTools(),
   };
 }
 
 export function serverCardResponse(origin: string): Response {
-  return Response.json(serverCard(origin), {
-    headers: {
-      'cache-control': 'public, max-age=3600',
-      'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET',
-    },
-  });
+  let body = cardJsonByOrigin.get(origin);
+  if (body === undefined) {
+    body = JSON.stringify(serverCard(origin));
+    if (cardJsonByOrigin.size >= MAX_CACHED_ORIGINS) {
+      const oldest = cardJsonByOrigin.keys().next().value;
+      if (oldest !== undefined) cardJsonByOrigin.delete(oldest);
+    }
+    cardJsonByOrigin.set(origin, body);
+  }
+  return new Response(body, { headers: CARD_HEADERS });
 }

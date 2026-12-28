@@ -65,13 +65,27 @@ async function asWriteToolRequired(response: Response): Promise<Response> {
   return Response.json({ error: { ...body.error, code: 'write_tool_required', message: WRITE_TOOL_REQUIRED } }, { status: response.status, headers });
 }
 
+const DEFAULT_BASE_URL = new URL(DEFAULT_API_BASE);
+let lastCustomBaseStr = '';
+let lastCustomBaseUrl: URL | null = null;
+
+function baseUrlOf(env: Env): URL {
+  const raw = env.ARCMIRA_API_BASE;
+  if (!raw || raw === DEFAULT_API_BASE) return DEFAULT_BASE_URL;
+  if (raw === lastCustomBaseStr && lastCustomBaseUrl !== null) return lastCustomBaseUrl;
+  const parsed = new URL(raw);
+  lastCustomBaseStr = raw;
+  lastCustomBaseUrl = parsed;
+  return parsed;
+}
+
 /**
  * One sandbox request, as ApiOutbound in src/index.ts serves it. A request outside the access allowlist is
  * refused. Any other goes to the Arcmira API through `upstream` with the caller's credential, which the
  * program never sees. Every request outside arcmira_execute_write carries the read-only mark.
  */
 export async function forward(request: Request, env: Env, props: OutboundProps, upstream: (url: URL, init: RequestInit) => Promise<Response>): Promise<Response> {
-  const base = new URL(env.ARCMIRA_API_BASE ?? DEFAULT_API_BASE);
+  const base = baseUrlOf(env);
   const url = new URL(request.url);
   const access: Access = props.access === 'write' ? 'write' : 'read';
   const method = request.method.toUpperCase();

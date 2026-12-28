@@ -59,30 +59,62 @@ export function inputState(input: Record<string, unknown>): Record<string, unkno
   );
 }
 
+export interface OutlineHints {
+  error_code: string | null;
+  truncated: boolean;
+}
+
+const outlineHints = new WeakMap<ToolResult['content'], OutlineHints>();
+
+/** Attaches precomputed outline metadata to a ToolResult's content array (which survives withRateLimit/withBuild copies). */
+export function markOutline(result: ToolResult, hints: OutlineHints): ToolResult {
+  outlineHints.set(result.content, hints);
+  return result;
+}
+
 /** The outcome, read from the result the host gets: ok or the error code, size, truncation and call count. */
 export function outline(result: ToolResult): Outline {
-  const text = result.content.map((block) => block.text).join('');
+  let resultChars = 0;
+  for (let i = 0; i < result.content.length; i++) resultChars += result.content[i]!.text.length;
+  const execution = result._meta?.['arcmira.com/execution'] as { calls?: unknown } | undefined;
+  const calls = typeof execution?.calls === 'number' ? execution.calls : null;
+  const hinted = outlineHints.get(result.content);
+  if (hinted !== undefined) {
+    return {
+      ok: result.isError !== true,
+      error_code: result.isError ? hinted.error_code : null,
+      truncated: hinted.truncated,
+      result_chars: resultChars,
+      calls,
+    };
+  }
   let body: unknown = result.structuredContent;
   if (body === undefined) {
-    try {
-      body = JSON.parse(result.content[0]?.text ?? '');
-    } catch {
+    const first = result.content[0]?.text ?? '';
+    if (first.startsWith('{')) {
+      try {
+        body = JSON.parse(first);
+      } catch {
+        body = null;
+      }
+    } else {
       body = null;
     }
   }
   const record = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
   const error = typeof record.error === 'object' && record.error !== null ? (record.error as Record<string, unknown>) : {};
-  const execution = result._meta?.['arcmira.com/execution'] as { calls?: unknown } | undefined;
   return {
     ok: result.isError !== true,
     error_code: result.isError && typeof error.code === 'string' ? error.code : null,
     truncated: record.truncated === true,
-    result_chars: text.length,
-    calls: typeof execution?.calls === 'number' ? execution.calls : null,
+    result_chars: resultChars,
+    calls,
   };
 }
 
 const OPAQUE = /^[A-Za-z0-9_.:/+@-]{1,120}$/;
+const UTF8_ENCODE = new TextEncoder();
+const HEX_TABLE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 
 /**
  * The trace a call belongs to. The server is stateless, so there is no session to name unless the
@@ -92,9 +124,11 @@ const OPAQUE = /^[A-Za-z0-9_.:/+@-]{1,120}$/;
 export async function traceId(sessionHeader: string | null, key: string, host: string | null, now = Date.now()): Promise<string> {
   if (sessionHeader && OPAQUE.test(sessionHeader)) return sessionHeader;
   const hour = Math.floor(now / 3_600_000);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${key}|${host ?? ''}|${hour}`));
-  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-  return `mcpt_${hex.slice(0, 24)}`;
+  const digest = await crypto.subtle.digest('SHA-256', UTF8_ENCODE.encode(`${key}|${host ?? ''}|${hour}`));
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < 12; i++) hex += HEX_TABLE[bytes[i]!]!;
+  return `mcpt_${hex}`;
 }
 
 /** The first product token of a user agent, `claude-code/2.1.4` from `claude-code/2.1.4 (darwin)`. */

@@ -1,4 +1,5 @@
 import type { ApiErrorBody, ClientInfo, RateLimit } from './api.ts';
+import { markOutline } from './telemetry.ts';
 
 /** The _meta key the budget rides under. Namespaced per the MCP spec; hosts pass _meta through and show none of it. */
 export const RATE_LIMIT_META = 'arcmira.com/rate_limit';
@@ -52,7 +53,7 @@ export function withRateLimit(result: ToolResult, rateLimit: RateLimit | null): 
 
 /** Plain text with no structured copy: what describe and a rendered program return. */
 export function textResult(text: string): ToolResult {
-  return { content: [{ type: 'text', text }] };
+  return markOutline({ content: [{ type: 'text', text }] }, { error_code: null, truncated: false });
 }
 
 /** A usable answer, including a 200 that carries an access block for what was withheld. */
@@ -69,7 +70,10 @@ export function okResult(body: Record<string, unknown>): ToolResult {
  * when a result carries both, so any structured copy without the lines hides the transcript.
  */
 export function transcriptResult(metadata: Record<string, unknown>, lines: string): ToolResult {
-  return { content: [{ type: 'text', text: JSON.stringify(metadata) }, ...(lines ? [{ type: 'text' as const, text: lines }] : [])] };
+  return markOutline(
+    { content: [{ type: 'text', text: JSON.stringify(metadata) }, ...(lines ? [{ type: 'text' as const, text: lines }] : [])] },
+    { error_code: null, truncated: false },
+  );
 }
 
 /**

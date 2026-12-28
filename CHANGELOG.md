@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.31: stateless MCP hot path, schema caching and parallel tool reads
+
+- Added a stateless HTTP fast path (`src/fast-mcp.ts`) and cached JSON Schema compilation (`src/schema-cache.ts`) for clean `2026-07-28` and legacy `2025-*` MCP exchanges (`tools/list`, `server/discover`, `initialize`, `prompts/*`, `skills/*`, `resources/read`, and `tools/call`), with single-pass bounded body reading and exact fallback to prebuilt SDK handlers on edge or invalid requests.
+- Replaced per-call Zod parsing on search, transcript, and sandbox execution hot paths with strict structural validators and binary-search transcript windowing, eliminated double JSON serialization in the sandbox wrapper, cached allowed option sets in the sandbox client, and added bounded caches in auth and server-card rendering.
+- Parallelized independent upstream reads across `arcmira_youtube_search` name resolution, `/mcp/apps` monitor/episode/mention/recommendation tools (keeping monitor `PATCH` before `POST` writes strictly sequential), and worked skill programs while preserving deterministic ordering.
+- Extracted shared YouTube and entity ID patterns into `src/ids.ts` and added 37 parity, concurrency, and hot-path tests (`tests/fast-mcp.test.ts`).
+
 ## 0.10.30: search date aliases, structured timeout guidance and daily video cap parity
 
 - Accepted `published_after` and `published_before` as date aliases on `arcmira.search()`, matching `after`/`before` validation and rejecting unequal pairs before any API call.

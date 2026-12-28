@@ -7,7 +7,7 @@ import { DOCS, SHORT_GUIDE, referenceText } from './reference.ts';
 import { errorResult, okResult, textResult, type ToolResult } from './result.ts';
 import { renderExecution, runProgram, type Execution, type SandboxHost } from './sandbox.ts';
 import { OUTPUT_LIMITS } from './output.ts';
-import { intentParam } from './telemetry.ts';
+import { intentParam, markOutline } from './telemetry.ts';
 import { appsSearchTool, appsTranscriptTool, youtubeSearchTool, youtubeTranscriptTool } from './read-tools.ts';
 import {
   appsCreateMonitorTool,
@@ -232,7 +232,8 @@ async function execute(source: string, { sandbox, call }: ToolContext): Promise<
 
 /** A program's outcome as a tool result: text for every host, naming its call_id when the outcome warrants feedback. */
 export function executionResult(execution: Execution, callId: string): ToolResult {
-  const text = renderExecution(execution, { callId });
+  const out = { truncated: false };
+  const text = renderExecution(execution, { callId, out });
   const meta = {
     calls: execution.calls,
     api_build: execution.api_build,
@@ -240,14 +241,15 @@ export function executionResult(execution: Execution, callId: string): ToolResul
     outcome_uncertain: execution.outcome_uncertain,
     routes: execution.routes ?? [],
   };
-  return withRateLimit(
+  const base = markOutline(
     {
       content: [{ type: 'text', text }],
       ...(execution.ok ? {} : { isError: true }),
       _meta: { 'arcmira.com/execution': meta },
     },
-    execution.rate_limit,
+    { error_code: execution.ok ? null : execution.error.code, truncated: out.truncated },
   );
+  return withRateLimit(base, execution.rate_limit);
 }
 
 function sandboxUnavailable() {

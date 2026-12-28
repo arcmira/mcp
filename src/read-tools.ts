@@ -3,7 +3,7 @@ import type { ApiClient, ApiErrorBody } from './api.ts';
 import { OUTPUT_BUDGET } from './output.ts';
 import { DOCS } from './reference.ts';
 import { okResult, transcriptResult, type ToolResult } from './result.ts';
-import { CHANNEL_ID, DATE_BOUND, ENTITY_ID, videoIdOf } from './sandbox/client.js';
+import { CHANNEL_ID, DATE_BOUND, ENTITY_ID, parseVideoId } from './ids.ts';
 import { intentParam } from './telemetry.ts';
 import { APPS_SURFACE, PROGRAM_SURFACE, VIDEO_NOT_FOUND, type Surface } from './surface.ts';
 import type { ToolSpec } from './tools.ts';
@@ -48,46 +48,132 @@ const searchInput = z.object({
   intent: intentParam,
 });
 
-const NamedRef = z.object({ id: z.string(), name: z.string().nullable() });
+interface NamedRefItem {
+  id: string;
+  name: string | null;
+}
 
-const SearchChunk = z.object({
-  text: z.string(),
-  video_id: z.string(),
-  video_title: z.string().nullish(),
-  channel_id: z.string().nullish(),
-  channel_name: z.string().nullish(),
-  published_at: z.string().nullish(),
-  start_seconds: z.number().nullish(),
-  watch_url: z.string(),
-  source: z.string().nullish(),
-  about: z.array(NamedRef).optional(),
-  speakers_by: z.array(NamedRef).optional(),
-});
+interface SearchChunkItem {
+  text: string;
+  video_id: string;
+  video_title?: string | null;
+  channel_id?: string | null;
+  channel_name?: string | null;
+  published_at?: string | null;
+  start_seconds?: number | null;
+  watch_url: string;
+  source?: string | null;
+  about?: NamedRefItem[];
+  speakers_by?: NamedRefItem[];
+}
 
-const SearchBody = z.object({
-  chunks: z.array(SearchChunk),
-  window: z.unknown().optional(),
-  as_of: z.string().nullish(),
-  note: z.string().nullish(),
-  suggested_monitor: z.record(z.string(), z.unknown()).nullish(),
-  search_index: z.object({ state: z.string() }).passthrough().optional(),
-  freshness: z.unknown().optional(),
-  unlock: z.unknown().optional(),
-  access: z.unknown().optional(),
-});
+interface SearchBodyData {
+  chunks: SearchChunkItem[];
+  window?: unknown;
+  as_of?: string | null;
+  note?: string | null;
+  suggested_monitor?: Record<string, unknown> | null;
+  search_index?: { state: string; [key: string]: unknown };
+  freshness?: unknown;
+  unlock?: unknown;
+  access?: unknown;
+}
+
+const isNullishString = (v: unknown): v is string | null | undefined => v === undefined || v === null || typeof v === 'string';
+const isNullishNumber = (v: unknown): v is number | null | undefined => v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v));
+
+function parseNamedRefs(raw: unknown): NamedRefItem[] | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return null;
+  const out: NamedRefItem[] = new Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Record<string, unknown> | null;
+    if (typeof item !== 'object' || item === null || typeof item.id !== 'string' || (item.name !== null && typeof item.name !== 'string')) {
+      return null;
+    }
+    out[i] = { id: item.id, name: item.name };
+  }
+  return out;
+}
+
+function parseSearchBody(raw: unknown): SearchBodyData | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (!Array.isArray(o.chunks)) return null;
+  if (!isNullishString(o.as_of) || !isNullishString(o.note)) return null;
+  if (o.suggested_monitor !== undefined && o.suggested_monitor !== null && (typeof o.suggested_monitor !== 'object' || Array.isArray(o.suggested_monitor))) {
+    return null;
+  }
+  if (o.search_index !== undefined) {
+    if (typeof o.search_index !== 'object' || o.search_index === null || Array.isArray(o.search_index) || typeof (o.search_index as { state?: unknown }).state !== 'string') {
+      return null;
+    }
+  }
+  const chunks: SearchChunkItem[] = new Array(o.chunks.length);
+  for (let i = 0; i < o.chunks.length; i++) {
+    const c = o.chunks[i] as Record<string, unknown> | null;
+    if (typeof c !== 'object' || c === null || Array.isArray(c)) return null;
+    if (
+      typeof c.text !== 'string' ||
+      typeof c.video_id !== 'string' ||
+      typeof c.watch_url !== 'string' ||
+      !isNullishString(c.video_title) ||
+      !isNullishString(c.channel_id) ||
+      !isNullishString(c.channel_name) ||
+      !isNullishString(c.published_at) ||
+      !isNullishNumber(c.start_seconds) ||
+      !isNullishString(c.source)
+    ) {
+      return null;
+    }
+    const about = parseNamedRefs(c.about);
+    if (about === null) return null;
+    const speakers_by = parseNamedRefs(c.speakers_by);
+    if (speakers_by === null) return null;
+    chunks[i] = {
+      text: c.text,
+      video_id: c.video_id,
+      video_title: c.video_title,
+      channel_id: c.channel_id,
+      channel_name: c.channel_name,
+      published_at: c.published_at,
+      start_seconds: c.start_seconds,
+      watch_url: c.watch_url,
+      source: c.source,
+      about,
+      speakers_by,
+    };
+  }
+  return {
+    chunks,
+    window: o.window,
+    as_of: o.as_of,
+    note: o.note,
+    suggested_monitor: o.suggested_monitor as Record<string, unknown> | null | undefined,
+    search_index: o.search_index as { state: string; [key: string]: unknown } | undefined,
+    freshness: o.freshness,
+    unlock: o.unlock,
+    access: o.access,
+  };
+}
 
 /** The fields that have a value, so an absent or null API field adds no key to the answer. */
 export function defined(row: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined && value !== null));
+  const out: Record<string, unknown> = {};
+  for (const key in row) {
+    const value = row[key];
+    if (value !== undefined && value !== null) out[key] = value;
+  }
+  return out;
 }
 
-const refs = (rows: z.output<typeof NamedRef>[] | undefined) => (rows?.length ? rows.map(({ id, name }) => ({ id, name })) : undefined);
+const refs = (rows: NamedRefItem[] | undefined) => (rows?.length ? rows : undefined);
 
 const canonicalSource = (source: string | null | undefined): string | null | undefined =>
   source === 'arcmira_premium' ? 'arcmira' : source;
 
 /** One passage per result: its lines with the speaker labels the API put on them, and where it plays. */
-function searchAnswer(body: z.output<typeof SearchBody>, surface: Surface): Record<string, unknown> {
+function searchAnswer(body: SearchBodyData, surface: Surface): Record<string, unknown> {
   const { chunks, window, as_of, note, suggested_monitor, search_index, freshness, unlock, access } = body;
   return defined({
     results: chunks.map((chunk) =>
@@ -129,9 +215,41 @@ const ResolveBody = z.object({
 type Filter = 'channel' | 'about' | 'by' | 'entity' | 'entities' | 'add_entities';
 type Ids = { ok: true; ids: string[] | undefined } | { ok: false; result: ToolResult };
 
+type ResolvedOne =
+  | { ok: true; id: string; namedEntry?: Record<string, unknown> }
+  | { ok: false; result: ToolResult };
+
+async function resolveOne(
+  api: ApiClient,
+  surface: Surface,
+  filter: Filter,
+  value: string,
+  channel: boolean,
+  callId: string,
+): Promise<ResolvedOne> {
+  if ((channel ? CHANNEL_ID : ENTITY_ID).test(value)) return { ok: true, id: value };
+  const answer = await api.get('/v1/entities/resolve', { q: value, type: channel ? 'channel' : undefined, limit: 5 });
+  if (!answer.ok) return { ok: false, result: surface.refusal(answer.error, { ...answer.body, call_id: callId }) };
+  const body = ResolveBody.safeParse(answer.body);
+  if (!body.success) return { ok: false, result: surface.refusal(unreadable(), { call_id: callId }) };
+  const pick = body.data.best ?? body.data.suggested;
+  const id = channel ? pick?.youtube_channel_id : pick?.id;
+  if (!pick || !id) {
+    const what = channel ? 'YouTube channel' : 'person, brand or company';
+    const hint = filter === 'channel' || filter === 'about' || filter === 'by' ? " Pass one of the options' ids, or put the name in query." : " Pass one of the options' ids.";
+    const error = localError('invalid_request_error', 'name_not_resolved', `${filter}: "${value}" matches no single ${what} in Arcmira.${hint}`);
+    return { ok: false, result: surface.refusal({ ...error, param: filter }, { call_id: callId, options: body.data.ask?.options.map(({ id, label }) => ({ id, label })) ?? [] }) };
+  }
+  return {
+    ok: true,
+    id,
+    namedEntry: defined({ filter, name: value, matched: pick.name, id, assumed: body.data.best ? undefined : surface.note(body.data.suggested?.evidence) || true }),
+  };
+}
+
 /**
- * The ids for one filter. An id passes through. A name is resolved once: the entity Arcmira is sure of, else the one
- * it suggests, recorded in `named` with the evidence. A name with no single match stops the call and lists the options.
+ * The ids for one filter. An id passes through. Multiple names resolve in parallel while preserving
+ * exact input order in `ids`, `named`, and error precedence.
  */
 export async function resolveIds(
   api: ApiClient,
@@ -144,26 +262,18 @@ export async function resolveIds(
 ): Promise<Ids> {
   if (!values?.length) return { ok: true, ids: undefined };
   const channel = options.channel ?? filter === 'channel';
+  if (values.length === 1) {
+    const one = await resolveOne(api, surface, filter, values[0]!, channel, callId);
+    if (!one.ok) return one;
+    if (one.namedEntry) named.push(one.namedEntry);
+    return { ok: true, ids: [one.id] };
+  }
+  const results = await Promise.all(values.map((value) => resolveOne(api, surface, filter, value, channel, callId)));
   const ids: string[] = [];
-  for (const value of values) {
-    if ((channel ? CHANNEL_ID : ENTITY_ID).test(value)) {
-      ids.push(value);
-      continue;
-    }
-    const answer = await api.get('/v1/entities/resolve', { q: value, type: channel ? 'channel' : undefined, limit: 5 });
-    if (!answer.ok) return { ok: false, result: surface.refusal(answer.error, { ...answer.body, call_id: callId }) };
-    const body = ResolveBody.safeParse(answer.body);
-    if (!body.success) return { ok: false, result: surface.refusal(unreadable(), { call_id: callId }) };
-    const pick = body.data.best ?? body.data.suggested;
-    const id = channel ? pick?.youtube_channel_id : pick?.id;
-    if (!pick || !id) {
-      const what = channel ? 'YouTube channel' : 'person, brand or company';
-      const hint = filter === 'channel' || filter === 'about' || filter === 'by' ? ' Pass one of the options\' ids, or put the name in query.' : ' Pass one of the options\' ids.';
-      const error = localError('invalid_request_error', 'name_not_resolved', `${filter}: "${value}" matches no single ${what} in Arcmira.${hint}`);
-      return { ok: false, result: surface.refusal({ ...error, param: filter }, { call_id: callId, options: body.data.ask?.options.map(({ id, label }) => ({ id, label })) ?? [] }) };
-    }
-    ids.push(id);
-    named.push(defined({ filter, name: value, matched: pick.name, id, assumed: body.data.best ? undefined : surface.note(body.data.suggested?.evidence) || true }));
+  for (const res of results) {
+    if (!res.ok) return res;
+    ids.push(res.id);
+    if (res.namedEntry) named.push(res.namedEntry);
   }
   return { ok: true, ids };
 }
@@ -196,13 +306,18 @@ const searchTool = (surface: Surface): ToolSpec<typeof searchInput> => ({
         { call_id: call.id },
       );
     }
-    const named: Record<string, unknown>[] = [];
-    const channel = await resolveIds(api, surface, 'channel', input.channel, named, call.id);
+    const channelNamed: Record<string, unknown>[] = [];
+    const aboutNamed: Record<string, unknown>[] = [];
+    const byNamed: Record<string, unknown>[] = [];
+    const [channel, about, by] = await Promise.all([
+      resolveIds(api, surface, 'channel', input.channel, channelNamed, call.id),
+      resolveIds(api, surface, 'about', input.about, aboutNamed, call.id),
+      resolveIds(api, surface, 'by', input.by, byNamed, call.id),
+    ]);
     if (!channel.ok) return channel.result;
-    const about = await resolveIds(api, surface, 'about', input.about, named, call.id);
     if (!about.ok) return about.result;
-    const by = await resolveIds(api, surface, 'by', input.by, named, call.id);
     if (!by.ok) return by.result;
+    const named = [...channelNamed, ...aboutNamed, ...byNamed];
     const resolved = named.length ? named : undefined;
     const answer = await api.get('/v1/search', {
       q: query || undefined,
@@ -216,10 +331,10 @@ const searchTool = (surface: Surface): ToolSpec<typeof searchInput> => ({
       limit: input.limit,
     });
     if (!answer.ok) return surface.refusal(answer.error, defined({ ...answer.body, resolved, call_id: call.id }));
-    const body = SearchBody.safeParse(answer.body);
-    if (!body.success) return surface.refusal(unreadable(), { call_id: call.id });
-    const result = defined({ ...searchAnswer(body.data, surface), resolved });
-    return okResult(body.data.chunks.length === 0 ? { ...result, call_id: call.id } : result);
+    const body = parseSearchBody(answer.body);
+    if (body === null) return surface.refusal(unreadable(), { call_id: call.id });
+    const result = defined({ ...searchAnswer(body, surface), resolved });
+    return okResult(body.chunks.length === 0 ? { ...result, call_id: call.id } : result);
   },
 });
 
@@ -227,12 +342,7 @@ export const youtubeSearchTool = searchTool(PROGRAM_SURFACE);
 export const appsSearchTool = searchTool(APPS_SURFACE);
 
 function isVideo(value: string): boolean {
-  try {
-    videoIdOf(value);
-    return true;
-  } catch {
-    return false;
-  }
+  return parseVideoId(value) !== null;
 }
 
 const transcriptInput = z.object({
@@ -253,26 +363,102 @@ const transcriptInput = z.object({
   intent: intentParam,
 });
 
-const TranscriptBody = z.object({
-  state: z.literal('ready'),
-  video: z.object({
-    id: z.string(),
-    title: z.string().nullish(),
-    channel_id: z.string().nullish(),
-    channel_name: z.string().nullish(),
-    published_at: z.string().nullish(),
-    duration_seconds: z.number().nullish(),
-    watch_url: z.string().nullish(),
-  }),
-  source: z.string().nullish(),
-  language: z.string().nullish(),
-  lines: z.array(z.object({ start: z.number(), text: z.string(), speaker: z.number().int().optional() })),
-  speakers: z.array(z.object({ id: z.number().int(), name: z.string(), entity_id: z.string().nullish() })).optional(),
-  rows_billed: z.number().nullish(),
-  as_of: z.string().nullish(),
-  note: z.string().nullish(),
-});
-type Transcript = z.output<typeof TranscriptBody>;
+interface TranscriptLine {
+  start: number;
+  text: string;
+  speaker?: number;
+}
+
+interface TranscriptSpeaker {
+  id: number;
+  name: string;
+  entity_id?: string | null;
+}
+
+interface Transcript {
+  state: 'ready';
+  video: {
+    id: string;
+    title?: string | null;
+    channel_id?: string | null;
+    channel_name?: string | null;
+    published_at?: string | null;
+    duration_seconds?: number | null;
+    watch_url?: string | null;
+  };
+  source?: string | null;
+  language?: string | null;
+  lines: TranscriptLine[];
+  speakers?: TranscriptSpeaker[];
+  rows_billed?: number | null;
+  as_of?: string | null;
+  note?: string | null;
+}
+
+/**
+ * Strict structural validator for GET /v1/transcripts/{id} ready bodies without cloning thousands of line objects.
+ * Copies only known keys on `video` and `speakers` so unknown upstream fields never leak onto `/mcp/apps`.
+ */
+function parseTranscriptBody(raw: unknown): Transcript | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (o.state !== 'ready') return null;
+  if (typeof o.video !== 'object' || o.video === null || Array.isArray(o.video)) return null;
+  const v = o.video as Record<string, unknown>;
+  if (
+    typeof v.id !== 'string' ||
+    !isNullishString(v.title) ||
+    !isNullishString(v.channel_id) ||
+    !isNullishString(v.channel_name) ||
+    !isNullishString(v.published_at) ||
+    !isNullishNumber(v.duration_seconds) ||
+    !isNullishString(v.watch_url)
+  ) {
+    return null;
+  }
+  if (!isNullishString(o.source) || !isNullishString(o.language) || !isNullishNumber(o.rows_billed) || !isNullishString(o.as_of) || !isNullishString(o.note)) {
+    return null;
+  }
+  if (!Array.isArray(o.lines)) return null;
+  const rawLines = o.lines;
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i] as Record<string, unknown> | null;
+    if (typeof line !== 'object' || line === null) return null;
+    if (typeof line.start !== 'number' || !Number.isFinite(line.start) || typeof line.text !== 'string') return null;
+    if (line.speaker !== undefined && (typeof line.speaker !== 'number' || !Number.isInteger(line.speaker))) return null;
+  }
+  let speakers: TranscriptSpeaker[] | undefined;
+  if (o.speakers !== undefined) {
+    if (!Array.isArray(o.speakers)) return null;
+    speakers = new Array(o.speakers.length);
+    for (let i = 0; i < o.speakers.length; i++) {
+      const s = o.speakers[i] as Record<string, unknown> | null;
+      if (typeof s !== 'object' || s === null || typeof s.id !== 'number' || !Number.isInteger(s.id) || typeof s.name !== 'string' || !isNullishString(s.entity_id)) {
+        return null;
+      }
+      speakers[i] = { id: s.id, name: s.name, ...(s.entity_id !== undefined ? { entity_id: s.entity_id } : {}) };
+    }
+  }
+  return {
+    state: 'ready',
+    video: {
+      id: v.id,
+      title: v.title,
+      channel_id: v.channel_id,
+      channel_name: v.channel_name,
+      published_at: v.published_at,
+      duration_seconds: v.duration_seconds,
+      watch_url: v.watch_url,
+    },
+    source: o.source,
+    language: o.language,
+    lines: rawLines as TranscriptLine[],
+    speakers,
+    rows_billed: o.rows_billed,
+    as_of: o.as_of,
+    note: o.note,
+  };
+}
 
 /**
  * A window holds whole seconds: a line belongs to the second it begins in, and a window never ends
@@ -280,16 +466,36 @@ type Transcript = z.output<typeof TranscriptBody>;
  * with no gap and no line twice.
  */
 function transcriptWindow(transcript: Transcript, start: number): { metadata: Record<string, unknown>; text: string } {
-  const names = new Map((transcript.speakers ?? []).map((speaker) => [speaker.id, speaker.name]));
-  const second = (line: { start: number }) => Math.floor(line.start);
-  const lines = transcript.lines.filter((line) => second(line) >= start).sort((a, b) => a.start - b.start);
-  const render = (line: Transcript['lines'][number]) =>
-    `[${second(line)}] ${line.speaker === undefined ? '' : `${names.get(line.speaker) ?? `Speaker ${line.speaker}`}: `}${line.text}`;
-  const metadata = (count: number, next: number | null) => ({
+  const names = transcript.speakers?.length ? new Map(transcript.speakers.map((speaker) => [speaker.id, speaker.name])) : null;
+  const rawLines = transcript.lines;
+  let sorted = true;
+  for (let i = 1; i < rawLines.length; i++) {
+    if (rawLines[i]!.start < rawLines[i - 1]!.start) {
+      sorted = false;
+      break;
+    }
+  }
+  let lines: TranscriptLine[];
+  let startIndex = 0;
+  if (sorted) {
+    lines = rawLines;
+    // Binary search for the first line with Math.floor(line.start) >= start.
+    let lo = 0;
+    let hi = lines.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (Math.floor(lines[mid]!.start) < start) lo = mid + 1;
+      else hi = mid;
+    }
+    startIndex = lo;
+  } else {
+    lines = rawLines.filter((line) => Math.floor(line.start) >= start).sort((a, b) => a.start - b.start);
+  }
+  const baseMeta: Record<string, unknown> = {
     video: defined(transcript.video),
     start,
-    next_start: next,
-    line_count: count,
+    next_start: Number.MAX_SAFE_INTEGER,
+    line_count: lines.length - startIndex,
     ...defined({
       source: canonicalSource(transcript.source),
       language: transcript.language,
@@ -298,33 +504,44 @@ function transcriptWindow(transcript: Transcript, start: number): { metadata: Re
       as_of: transcript.as_of,
       note: transcript.note || undefined,
     }),
-  });
+  };
   // The metadata at its longest: every line counted and a next_start of the most digits a second can have.
-  const room = OUTPUT_BUDGET - JSON.stringify(metadata(lines.length, Number.MAX_SAFE_INTEGER)).length;
+  const room = OUTPUT_BUDGET - JSON.stringify(baseMeta).length;
   const picked: string[] = [];
   let count = 0;
   let used = 0;
-  let index = 0;
+  let index = startIndex;
   while (index < lines.length) {
-    let end = index;
-    while (end < lines.length && second(lines[end]!) === second(lines[index]!)) end += 1;
-    const group = lines.slice(index, end).map(render);
-    const size = group.reduce((total, line) => total + line.length + 1, 0);
+    const sec = Math.floor(lines[index]!.start);
+    let end = index + 1;
+    while (end < lines.length && Math.floor(lines[end]!.start) === sec) end += 1;
+    const groupStart = picked.length;
+    let size = 0;
+    for (let i = index; i < end; i++) {
+      const line = lines[i]!;
+      const rendered = `[${sec}] ${line.speaker === undefined ? '' : `${names?.get(line.speaker) ?? `Speaker ${line.speaker}`}: `}${line.text}`;
+      picked.push(rendered);
+      size += rendered.length + 1;
+    }
     if (used + size > room) {
       if (count === 0) {
-        picked.push(group.join('\n').slice(0, room));
-        count = group.length;
+        const joined = picked.slice(groupStart).join('\n').slice(0, room);
+        picked.length = groupStart;
+        picked.push(joined);
+        count = end - index;
         index = end;
+      } else {
+        picked.length = groupStart;
       }
       break;
     }
-    picked.push(...group);
-    count += group.length;
+    count += end - index;
     used += size;
     index = end;
   }
-  const next = index < lines.length ? second(lines[index]!) : null;
-  return { metadata: metadata(count, next), text: picked.join('\n') };
+  baseMeta.line_count = count;
+  baseMeta.next_start = index < lines.length ? Math.floor(lines[index]!.start) : null;
+  return { metadata: baseMeta, text: picked.join('\n') };
 }
 
 /** The API ends a fallback caption note with one of these prefixes and quality=arcmira (or legacy quality=premium) advice. */
@@ -370,7 +587,7 @@ const transcriptTool = (surface: Surface): ToolSpec<typeof transcriptInput> => (
   annotations: READ_ONLY,
   inputSchema: transcriptInput,
   async run(input, { api, call }) {
-    const id = videoIdOf(input.video) as string;
+    const id = parseVideoId(input.video)!;
     // Omit quality when not passed so the API serves indexed Arcmira by default and falls back to YouTube captions on unindexed videos.
     const answer = await api.get(`/v1/transcripts/${id}`, { quality: input.quality, language: input.language });
     if (!answer.ok) {
@@ -379,15 +596,15 @@ const transcriptTool = (surface: Surface): ToolSpec<typeof transcriptInput> => (
       const message = NO_CAPTION_LANGUAGE.exec(answer.error.message)?.[1] ?? answer.error.message;
       return surface.refusal({ ...answer.error, message }, { ...answer.body, ...(unavailable ? { note: surface.transcript.unavailable } : {}), call_id: call.id });
     }
-    const transcript = TranscriptBody.safeParse(answer.body);
-    if (!transcript.success) {
+    const transcript = parseTranscriptBody(answer.body);
+    if (transcript === null) {
       const state = typeof answer.body.state === 'string' ? answer.body.state : null;
       if (state === 'ready') return surface.refusal(unreadable(), { call_id: call.id });
       return surface.refusal(localError('not_found', 'transcript_unavailable', `Arcmira has no caption lines to return for video ${id} (state ${state}).`), { state, note: surface.transcript.notReady, call_id: call.id });
     }
-    const { video, note } = transcript.data;
+    const { video, note } = transcript;
     const window = transcriptWindow(
-      { ...transcript.data, video: { ...video, watch_url: surface.link(video.watch_url) }, note: surface.note(captionNote(note, surface.transcript)) },
+      { ...transcript, video: { ...video, watch_url: surface.link(video.watch_url) }, note: surface.note(captionNote(note, surface.transcript)) },
       input.start ?? 0,
     );
     return transcriptResult(window.metadata, window.text);

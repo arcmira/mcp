@@ -56,8 +56,7 @@ const assumed = Boolean(r?.suggested), why = r?.suggested?.evidence ?? null;
 const PHRASE = "Anthropic IPO";   // the distinctive words of the moment
 const RIGHTS = "You need the rights to download, cut or reuse this video. Arcmira finds the moment and gives you the link and the seconds. It grants no rights to the video.";
 const hits = await arcmira.search({ query: PHRASE, speakerIds: [id], limit: 5 });
-const clips = [];
-for (const c of hits.chunks.slice(0, 2)) {
+const clips = await Promise.all(hits.chunks.slice(0, 2).map(async c => {
   const clip = { episode: c.video_title, show: c.channel_name, date: c.published_at, video_id: c.video_id, passage_url: c.watch_url };
   try {
     const t = await arcmira.transcript(c.video_id, { start: Math.max(0, c.start_seconds - 10), end: c.start_seconds + 50 });
@@ -74,8 +73,8 @@ for (const c of hits.chunks.slice(0, 2)) {
   clip.youtube_url = `https://www.youtube.com/watch?v=${c.video_id}&t=${clip.start}`;
   clip.embed = `https://www.youtube.com/embed/${c.video_id}?start=${clip.start}&end=${clip.end}`;
   clip.download = { say_first: RIGHTS, command: `yt-dlp --download-sections "*${clip.start}-${clip.end}" --force-keyframes-at-cuts -o "clip.%(ext)s" "https://www.youtube.com/watch?v=${c.video_id}"` };
-  clips.push(clip);
-}
+  return clip;
+}));
 return { speaker: { id, name: e?.name ?? null, assumed, why }, as_of: hits.as_of, ...(clips.length ? { clips } : { none: hits.note ?? null }) };
 ```
 

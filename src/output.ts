@@ -23,10 +23,33 @@ export interface ApiNote {
 
 /** `text` cut so its JSON string, quotes aside, is at most `cap` characters: an escaped character can cost six. */
 function capped(text: string, cap: number): string {
-  let cut = text.slice(0, cap);
-  for (let over = JSON.stringify(cut).length - 2 - cap; over > 0; over = JSON.stringify(cut).length - 2 - cap)
-    cut = cut.slice(0, cut.length - Math.ceil(over / 6));
-  return cut;
+  const limit = Math.min(text.length, cap);
+  let jsonLen = 0;
+  let i = 0;
+  while (i < limit) {
+    const code = text.charCodeAt(i);
+    let cost = 1;
+    let step = 1;
+    if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
+      cost = 2;
+    } else if (code < 0x20) {
+      cost = 6;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < limit ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        cost = 2;
+        step = 2;
+      } else {
+        cost = 6;
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      cost = 6;
+    }
+    if (jsonLen + cost > cap) break;
+    jsonLen += cost;
+    i += step;
+  }
+  return i === text.length ? text : text.slice(0, i);
 }
 
 /**
@@ -110,10 +133,9 @@ const CONTROL = [
   "limit",
   "freshness",
 ];
-const priority = (key: string) => {
-  const index = CONTROL.indexOf(key);
-  return index < 0 ? CONTROL.length : index;
-};
+const CONTROL_PRIORITY = new Map<string, number>(CONTROL.map((key, index) => [key, index]));
+const DEFAULT_PRIORITY = CONTROL.length;
+const priority = (key: string): number => CONTROL_PRIORITY.get(key) ?? DEFAULT_PRIORITY;
 
 /** An empty answer: nothing, or an object whose every top-level array came back empty. */
 function isEmpty(value: unknown): boolean {
@@ -131,11 +153,19 @@ function isAsk(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value) && Boolean((value as { ask?: unknown }).ask);
 }
 
+export interface RenderOptions {
+  callId?: string;
+  /** Key name for execution log lines in the rendered JSON envelope. Defaults to `'logs'`. */
+  logsKey?: "logs" | "lines";
+  /** Optional sink filled with the rendered truncation flag so callers avoid re-parsing the JSON string. */
+  out?: { truncated: boolean };
+}
+
 /**
  * Bound data without slicing JSON, retaining outcome and continuation fields before bulk arrays.
  * `call_id` names the call when the outcome is an error, empty, truncated or a resolve ask, the cases arcmira_feedback is for.
  */
-export function renderExecution(execution: Execution, options: { callId?: string } = {}): string {
+export function renderExecution(execution: Execution, options: RenderOptions = {}): string {
   let budget = OUTPUT_BUDGET;
   let truncated = execution.truncated ?? false;
   let cuts = [...(execution.truncated_arrays ?? [])];
@@ -173,21 +203,31 @@ export function renderExecution(execution: Execution, options: { callId?: string
       return items;
     }
     if (typeof value === "object") {
-      const entries = Object.entries(value).sort(
-        ([a], [b]) => priority(a) - priority(b),
-      );
+      const rec = value as Record<string, unknown>;
+      const keys = Object.keys(rec);
+      let hasControl = false;
+      for (let i = 0; i < keys.length; i++) {
+        if (CONTROL_PRIORITY.has(keys[i]!)) {
+          hasControl = true;
+          break;
+        }
+      }
+      if (hasControl) keys.sort((a, b) => priority(a) - priority(b));
       const result: Record<string, unknown> = {};
-      for (const [key, item] of entries) {
+      let kept = 0;
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i]!;
         if (key.length > 120) {
           truncated = true;
           continue;
         }
-        if (budget <= 0 || Object.keys(result).length >= 100) {
+        if (budget <= 0 || kept >= 100) {
           truncated = true;
           break;
         }
         budget -= key.length + 4;
-        result[key] = bounded(item, depth + 1, `${path}.${key}`);
+        result[key] = bounded(rec[key], depth + 1, `${path}.${key}`);
+        kept += 1;
       }
       return result;
     }
@@ -198,6 +238,7 @@ export function renderExecution(execution: Execution, options: { callId?: string
     : { error: bounded(execution.error, 0, "error") };
   // Outside the output budget, so a large value never cuts what the API said; the RESULT_CAP fallback keeps it too.
   const notes = apiNotes(execution.api_notes);
+  const logsKey = options.logsKey ?? "logs";
   const envelope: Record<string, unknown> = {
     ok: execution.ok,
     ...outcome,
@@ -210,7 +251,7 @@ export function renderExecution(execution: Execution, options: { callId?: string
     truncated,
     ...(truncated ? { truncated_arrays: cuts, recovery: RECOVERY } : {}),
     ...(options.callId && (!execution.ok || truncated || isEmpty(execution.value) || isAsk(execution.value)) ? { call_id: options.callId } : {}),
-    logs: execution.lines,
+    [logsKey]: execution.lines,
     logs_truncated: execution.logs_truncated,
   };
   // Escaped strings can cost six JSON characters per source character.
@@ -222,12 +263,14 @@ export function renderExecution(execution: Execution, options: { callId?: string
     else envelope.error = bounded(execution.error, 0, "error");
     envelope.truncated_arrays = cuts;
     envelope.recovery = RECOVERY;
-    envelope.logs = [];
+    envelope[logsKey] = [];
     envelope.logs_truncated =
       execution.lines.length > 0 || execution.logs_truncated;
     envelope.truncated = true;
+    truncated = true;
     if (options.callId) envelope.call_id = options.callId;
     text = JSON.stringify(envelope);
   }
+  if (options.out) options.out.truncated = truncated;
   return text;
 }
