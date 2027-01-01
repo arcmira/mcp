@@ -44,12 +44,15 @@ const MODERN_SERVER_META = { [SERVER_INFO_META_KEY]: SERVER_INFO } as const;
 const LOCALHOST_SET = new Set<string>(LOCALHOST_HOSTNAMES);
 
 export function preflightResponse(): Response {
-  return new Response(null, { status: 200, headers: corsHeaders() });
+  const headers = new Headers(corsHeaders());
+  headers.set('Vary', 'Origin');
+  return new Response(null, { status: 200, headers });
 }
 
 function withCors(response: Response): Response {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(CORS_INIT)) headers.set(name, value);
+  headers.set('Vary', 'Origin');
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -252,7 +255,14 @@ function prepareRequest(
       if (modern) {
         return strictFallback ? null : { kind: 'static', body: jsonRpcItemError(id, -32601, 'Method not found'), status: 404 };
       }
-      if (!rec || typeof rec.protocolVersion !== 'string' || typeof rec.capabilities !== 'object' || rec.capabilities === null || typeof rec.clientInfo !== 'object' || rec.clientInfo === null) {
+      if (
+        !rec ||
+        typeof rec.protocolVersion !== 'string' ||
+        !isPlainRecord(rec.capabilities) ||
+        !isPlainRecord(rec.clientInfo) ||
+        typeof rec.clientInfo.name !== 'string' ||
+        typeof rec.clientInfo.version !== 'string'
+      ) {
         return strictFallback ? null : { kind: 'static', body: jsonRpcItemError(id, -32602, 'Invalid initialize params') };
       }
       const requested = rec.protocolVersion;
@@ -649,6 +659,16 @@ async function dispatchMcp(
       const out = await runPrepared(prepared, caller, deploy);
       return new Response(out.body, { status: out.status, headers: jsonHeaders() });
     }
+  }
+
+  if (Array.isArray(parsedBody) && protocolVersionHeader === MODERN_VERSION) {
+    return strictFallback
+      ? null
+      : jsonRpcErrorResponse(
+          400,
+          -32600,
+          `Bad Request: JSON-RPC batches may not contain requests for protocol revision ${MODERN_VERSION} or later`,
+        );
   }
 
   // Legacy 2025-era path: must have no modern headers and no _meta protocolVersion claim.

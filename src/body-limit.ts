@@ -13,7 +13,7 @@ export function tooLarge(): Response {
         data: { code: 'request_too_large', limit_bytes: BODY_LIMIT },
       },
     },
-    { status: 413 },
+    { status: 413, headers: { 'Access-Control-Allow-Origin': '*' } },
   );
 }
 

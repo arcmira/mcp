@@ -31,6 +31,17 @@ export interface Env extends ApiEnv {
 
 const BROWSER_ORIGINS = ['claude.ai', 'chatgpt.com', 'localhost', '127.0.0.1'];
 
+const DISCOVERY_PREFLIGHT_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, OPTIONS',
+  'access-control-allow-headers': 'Content-Type, Accept, MCP-Protocol-Version',
+  'access-control-max-age': '86400',
+} as const;
+
+function discoveryPreflight(): Response {
+  return new Response(null, { status: 204, headers: DISCOVERY_PREFLIGHT_HEADERS });
+}
+
 /**
  * The only network a sandbox program has. Every fetch() inside the isolate lands here; anything
  * not under the Arcmira API is refused, and an API call goes upstream with this caller's
@@ -111,7 +122,10 @@ export default {
           },
           {
             status: error.status,
-            headers: error.retryAfter ? { 'retry-after': error.retryAfter } : {},
+            headers: {
+              'access-control-allow-origin': '*',
+              ...(error.retryAfter ? { 'retry-after': error.retryAfter, 'access-control-expose-headers': 'Retry-After' } : {}),
+            },
           },
         );
       }
@@ -167,13 +181,25 @@ export default {
       return response;
     }
     if (url.pathname === PROTECTED_RESOURCE_PATH || url.pathname === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
-      return Response.json(protectedResourceMetadata(url.origin, env, MCP_PATH, listingOf(url)), { headers: { 'cache-control': 'public, max-age=300' } });
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return Response.json(protectedResourceMetadata(url.origin, env, MCP_PATH, listingOf(url)), {
+        headers: { 'cache-control': 'public, max-age=300', 'access-control-allow-origin': '*' },
+      });
     }
     if (url.pathname === `${PROTECTED_RESOURCE_PATH}${APPS_PATH}`) {
-      return Response.json(protectedResourceMetadata(url.origin, env, APPS_PATH, listingOf(url)), { headers: { 'cache-control': 'public, max-age=300' } });
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return Response.json(protectedResourceMetadata(url.origin, env, APPS_PATH, listingOf(url)), {
+        headers: { 'cache-control': 'public, max-age=300', 'access-control-allow-origin': '*' },
+      });
     }
-    if (url.pathname === AUTHORIZATION_SERVER_PATH) return authorizationServerMetadata(env);
-    if (SERVER_CARD_PATHS.has(url.pathname)) return serverCardResponse(url.origin);
+    if (url.pathname === AUTHORIZATION_SERVER_PATH) {
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return authorizationServerMetadata(env);
+    }
+    if (SERVER_CARD_PATHS.has(url.pathname)) {
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return serverCardResponse(url.origin);
+    }
     if (url.pathname === OPENAI_APPS_CHALLENGE_PATH) {
       return new Response(OPENAI_APPS_CHALLENGE, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
