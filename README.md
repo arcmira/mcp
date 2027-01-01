@@ -440,6 +440,7 @@ Each tool call is logged to Arcmira's product analytics (PostHog), linked to the
 pnpm install
 pnpm dev            # wrangler dev on :8790 with a local Worker Loader
 pnpm test           # node:test, sandbox programs run under a fake loader
+pnpm test:tear      # deterministic Worker simulations with Bun 1.5.0, see tests/tear/README.md
 pnpm typecheck
 pnpm manifest:check # every client call matches the live OpenAPI document
 pnpm skill:check    # plugins/arcmira/skills and src/generated/mcp-skills.json match scripts/build-skill.ts

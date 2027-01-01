@@ -33,8 +33,9 @@
     "dev": "wrangler dev --port 8790",
     "deploy": "pnpm release:check && pnpm manifest:check && wrangler deploy",
     "types": "wrangler types",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tests/tear",
     "test": "node --test --experimental-strip-types --import ./tests/register.mjs tests/*.test.ts",
+    "test:tear": "tear test tests/tear/*.system.ts --seed 42 --schedule random --runs 100 --twice --no-shrink",
     "manifest:check": "node --experimental-strip-types scripts/check-manifest.ts",
     "release:check": "node --experimental-strip-types scripts/check-release.ts",
     "examples:check": "node --experimental-strip-types scripts/check-examples.ts",
@@ -53,9 +54,12 @@
     "zod": "4.4.3"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.4.0",
+    "@anomaly/tear-cloudflare": "0.4.0",
     "@cloudflare/workers-types": "4.20260702.1",
     "@modelcontextprotocol/client": "2.0.0",
     "@types/node": "22.20.1",
+    "effect": "4.2.1",
     "typescript": "5.9.3",
     "wrangler": "4.126.0"
   },
