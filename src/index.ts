@@ -12,7 +12,7 @@ import {
 } from './auth.ts';
 import { declaresTooLarge, readBodyBounded, tooLarge } from './body-limit.ts';
 import { ICON_PATH, SERVER_CARD_PATHS, serverCardResponse } from './card.ts';
-import { handleMcpHttp, validateOriginAndHost } from './fast-mcp.ts';
+import { handleMcpHttp, preflightResponse, validateOriginAndHost } from './fast-mcp.ts';
 import { hostLoadLines } from './host-load.ts';
 import { servesSkillRequest } from './mcp-skills-data.ts';
 import { OPENAI_APPS_CHALLENGE, OPENAI_APPS_CHALLENGE_PATH } from './openai-challenge.ts';
@@ -97,6 +97,10 @@ export default {
     const url = new URL(request.url);
     const surface = SURFACES.get(url.pathname);
     if (surface !== undefined) {
+      // Browsers ask permission to send Authorization before they send the credential.
+      if (request.method === 'OPTIONS' && request.headers.get('origin') && request.headers.get('access-control-request-method')) {
+        return validateOriginAndHost(request, url, BROWSER_ORIGINS) ?? preflightResponse();
+      }
       const key = apiKeyOf(request);
       // The source tag on a listing's copy of the address. It rides to the API on every call and back to the host in the sign-in challenge.
       const listing = listingOf(url);

@@ -634,3 +634,34 @@ describe('hot-path helper invariants', () => {
     );
   });
 });
+
+describe('browser preflight at the Worker boundary', () => {
+  const headers = {
+    origin: 'http://localhost:3000',
+    'access-control-request-method': 'POST',
+    'access-control-request-headers': 'authorization,content-type',
+  };
+
+  for (const path of [MCP_PATH, APPS_PATH]) {
+    it(`${path} allows preflight without credentials and still challenges the POST`, async () => {
+      const url = `https://mcp.arcmira.com${path}`;
+      const preflight = await worker.fetch(new Request(url, { method: 'OPTIONS', headers }), {}, EMPTY_CTX);
+      assert.equal(preflight.status, 200);
+      assert.equal(await preflight.text(), '');
+      assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+      assert.match(preflight.headers.get('access-control-allow-methods')!, /\bPOST\b/);
+      const allowed = preflight.headers.get('access-control-allow-headers')!.toLowerCase().split(/,\s*/);
+      assert.ok(allowed.includes('authorization') && allowed.includes('content-type'));
+      const post = await worker.fetch(legacyRequest(path, {}, { origin: headers.origin }).make(), {}, EMPTY_CTX);
+      assert.equal(post.status, 401);
+      assert.ok(post.headers.has('www-authenticate'));
+    });
+  }
+
+  it('rejects a foreign origin or mismatched local host before accepting preflight', async () => {
+    for (const override of [{ origin: 'https://foreign.example', host: 'localhost' }, { host: 'foreign.example' }]) {
+      const request = new Request('http://localhost/mcp', { method: 'OPTIONS', headers: { ...headers, ...override } });
+      assert.equal((await worker.fetch(request, {}, EMPTY_CTX)).status, 403);
+    }
+  });
+});

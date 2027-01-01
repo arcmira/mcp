@@ -43,6 +43,10 @@ const MODERN_VERSIONS = [MODERN_VERSION] as const;
 const MODERN_SERVER_META = { [SERVER_INFO_META_KEY]: SERVER_INFO } as const;
 const LOCALHOST_SET = new Set<string>(LOCALHOST_HOSTNAMES);
 
+export function preflightResponse(): Response {
+  return new Response(null, { status: 200, headers: corsHeaders() });
+}
+
 function withCors(response: Response): Response {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(CORS_INIT)) headers.set(name, value);
@@ -520,7 +524,7 @@ async function dispatchMcp(
   caller: Caller,
   strictFallback: boolean,
 ): Promise<Response | null> {
-  if (request.method === 'OPTIONS') return new Response(null, { status: 200, headers: corsHeaders() });
+  if (request.method === 'OPTIONS') return preflightResponse();
   if (request.method !== 'POST') {
     return strictFallback ? null : jsonRpcErrorResponse(405, -32000, 'Method not allowed.');
   }
