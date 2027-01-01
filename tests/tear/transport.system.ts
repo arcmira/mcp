@@ -12,6 +12,7 @@ function requests(token: string) {
     initialize: post(token, rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'client', version: '1' } })),
     initialized: post(token, { jsonrpc: '2.0', method: 'notifications/initialized' }),
     tools: post(token, rpc('tools/list'), { 'mcp-session-id': 'unknown' }),
+    appsTools: { ...post(token, rpc('tools/list')), path: '/mcp/apps' },
     execute: post(token, rpc('tools/call', { name: 'arcmira_execute_read', arguments: { code: 'return 1;' } })),
     truncated: post(token, '{'),
     invalid: post(token, { ...rpc('ping'), jsonrpc: '1.0' }),
@@ -20,6 +21,7 @@ function requests(token: string) {
     noauth: { path: '/mcp', method: 'POST', body: rpc('ping') },
     health: { path: '/health' },
     discovery: { path: '/.well-known/oauth-protected-resource/mcp' },
+    appsDiscovery: { path: '/.well-known/oauth-protected-resource/mcp/apps' },
     metadata: { path: metadataPath },
     obsolete: { path: '/sse' },
   };
@@ -54,6 +56,7 @@ export default test({
     } else {
       assert(call.path === '/v1/me' || (w.state.name === 'execute' && call.path === telemetryPath), 'expected-route', call.path);
       assert(call.headers.authorization === `Bearer ${key(w.seed)}`, 'bearer');
+      if (call.path === telemetryPath) assert(call.headers['x-arcmira-read-only'] === '1', 'read-only-telemetry');
       w.services.api.reply(call.id, reply.json(200, { id: 'user' }));
     }
   },
@@ -68,17 +71,23 @@ export default test({
     if (name === 'noauth') assert((body as { error: { data: { reason: string } } }).error.data.reason === 'no_credential', 'missing');
     if (name === 'health') assert((body as { transport: string }).transport === 'streamable-http', 'landing');
     if (name === 'metadata') assert((body as { issuer: string }).issuer === 'test', 'metadata-proxy');
-    if (name === 'discovery') {
-      const doc = body as { resource: string; authorization_servers: string[] };
-      assert(doc.resource.endsWith('/mcp') && new URL(doc.authorization_servers[0]).hostname === 'api.tear.test', 'discovery');
+    if (name === 'discovery' || name === 'appsDiscovery') {
+      const doc = body as { resource: string; authorization_servers: string[]; scopes_supported: string[] };
+      const suffix = name === 'appsDiscovery' ? '/mcp/apps' : '/mcp';
+      assert(doc.resource.endsWith(suffix) && new URL(doc.authorization_servers[0]).hostname === 'api.tear.test', 'discovery');
+      assert(doc.scopes_supported.includes('offline_access'), 'discovery-scopes');
     }
-    if (name === 'initialize' || name === 'tools' || name === 'execute') {
+    if (name === 'initialize' || name === 'tools' || name === 'appsTools' || name === 'execute') {
       const rpc = body as { id: number; result: Record<string, unknown> };
       assert(rpc.id === 3, 'rpc-id');
       if (name === 'initialize') assert((rpc.result.serverInfo as { name: string }).name === 'arcmira', 'server-name');
       if (name === 'tools') {
         const tools = rpc.result.tools as { name: string }[];
         assert(tools.some(tool => tool.name === 'arcmira_feedback') && !tools.some(tool => tool.name === 'describe'), 'current-tools');
+      }
+      if (name === 'appsTools') {
+        const tools = rpc.result.tools as { name: string }[];
+        assert(tools.length === 12 && tools.some(tool => tool.name === 'arcmira_entity_mentions') && !tools.some(tool => tool.name === 'arcmira_execute_read'), 'apps-tools');
       }
       if (name === 'execute') {
         const out = rpc.result.structuredContent as { error: { code: string } };

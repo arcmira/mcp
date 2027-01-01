@@ -27,14 +27,27 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - run: pnpm test:tear
-        env:
-          # Hosted Linux runners may deny unshare(). Keep the deterministic runtime enabled.
-          TEAR_NO_NAMESPACES: "1"
       - run: pnpm sandbox:check
       - run: pnpm skill:check
       - name: Manifest against the reviewed release contract
         run: pnpm manifest:check "file://$PWD/tests/fixtures/openapi.json"
+
+  tear:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:tear
+        env:
+          # Hosted Linux runners may deny unshare(). Keep the deterministic runtime enabled.
+          TEAR_NO_NAMESPACES: "1"

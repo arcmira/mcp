@@ -1,4 +1,4 @@
-import './shim.mjs';
+import { resetCredentialCache } from './shim.mjs';
 import { cloudflare } from '@anomaly/tear-cloudflare';
 import { assert } from '@anomaly/tear/mbt';
 
@@ -6,6 +6,8 @@ export const edge = cloudflare({
   main: new URL('../../src/index.ts', import.meta.url),
   env: ({ urls }) => {
     if (!urls.api) throw new Error('Missing simulated API');
+    // Reset module-level auth caches on each trial and shrink attempt so repeated seeds stay cold.
+    resetCredentialCache();
     return { ARCMIRA_API_BASE: urls.api };
   },
 });

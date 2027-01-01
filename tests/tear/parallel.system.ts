@@ -38,6 +38,7 @@ export default test({
       w.services.api.reply(call.id, reply.json(200, { id: owner }));
     } else if (call.path === feedbackPath) {
       assert(call.method === 'POST' && (call.body as { notes: string }).notes === owner && s.auth.includes(owner), 'write-owner');
+      assert(!call.headers['x-arcmira-read-only'], 'write-not-read-only');
       const key = call.headers['idempotency-key'];
       const id = call.headers['x-arcmira-mcp-call'];
       assert(typeof key === 'string' && !s.keys.includes(key) && !s.ids[owner], 'distinct-writes');
@@ -48,6 +49,7 @@ export default test({
     } else {
       const trace = call.body as { input: { note: string }; trace_id: string; call_id: string };
       assert(call.path === telemetryPath && call.method === 'POST' && !s.telemetry.includes(owner), 'single-trace');
+      assert(!call.headers['x-arcmira-read-only'], 'write-trace-not-read-only');
       assert(trace.input.note === owner && trace.trace_id === 'shared' && trace.call_id === s.ids[owner], 'trace-owner');
       s.telemetry.push(owner);
       w.services.api.reply(call.id, reply.json(202, {}));
