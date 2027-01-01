@@ -665,3 +665,17 @@ describe('browser preflight at the Worker boundary', () => {
     }
   });
 });
+
+it('retired calls require a valid JSON-RPC version and request id', async () => {
+  const params = { name: 'describe', arguments: {} };
+  await withFetch(() => Response.json({ id: 'account' }), async () => {
+    for (const envelope of [{ jsonrpc: '1.0', id: 1 }, { jsonrpc: '2.0' }, { jsonrpc: '2.0', id: null }]) {
+      const request = legacyRequest(MCP_PATH, { ...envelope, method: 'tools/call', params }, { authorization: 'Bearer arc_sk_protocol' });
+      const response = await worker.fetch(request.make(), {}, EMPTY_CTX);
+      assert.equal(response.status, 400);
+      const rpc = await response.json() as { error: { code: number }; result?: unknown };
+      assert.equal(rpc.error.code, -32600);
+      assert.equal(rpc.result, undefined);
+    }
+  });
+});

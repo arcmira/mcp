@@ -15,7 +15,7 @@ import type { ClientInfo } from './api.ts';
 import { SKILLS_CACHE, SKILLS_EXTENSION, skillEntries, skillEntryByUri, skillFileByUri } from './mcp-skills-data.ts';
 import { WEEKLY_JOB_BY_NAME, WEEKLY_JOB_LIST, weeklyJobResult } from './prompts.ts';
 import { referenceText } from './reference.ts';
-import { MCP_PATH, executeToolCall, listedToolsOf, type Caller, type Surface } from './surface-runtime.ts';
+import { MCP_PATH, executeToolCall, isRetiredTool, listedToolsOf, retiredToolResult, type Caller, type Surface } from './surface-runtime.ts';
 import { VERSION_LINE, type AnyToolSpec } from './tools.ts';
 
 /** Matches the default CORS headers emitted by `agents/mcp/server`. */
@@ -371,6 +371,12 @@ function prepareRequest(
       }
       if (rec.arguments !== undefined && (typeof rec.arguments !== 'object' || rec.arguments === null || Array.isArray(rec.arguments))) {
         return strictFallback ? null : { kind: 'static', body: jsonRpcItemError(id, -32602, invalidRecordArgumentsMessage(rec.arguments)) };
+      }
+      // Only /mcp served these names. Validate the envelope and arguments before offering a replacement.
+      if (surface.path === MCP_PATH && isRetiredTool(rec.name)) {
+        const hint = retiredToolResult(rec.name);
+        const result = modern ? { ...hint, resultType: 'complete', _meta: MODERN_SERVER_META } : hint;
+        return { kind: 'static', body: envelopeResult(id, JSON.stringify(result)) };
       }
       const tool = surface.toolByName.get(rec.name);
       if (!tool) {

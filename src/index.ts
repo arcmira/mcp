@@ -16,7 +16,7 @@ import { handleMcpHttp, preflightResponse, validateOriginAndHost } from './fast-
 import { hostLoadLines } from './host-load.ts';
 import { servesSkillRequest } from './mcp-skills-data.ts';
 import { OPENAI_APPS_CHALLENGE, OPENAI_APPS_CHALLENGE_PATH } from './openai-challenge.ts';
-import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, isRetiredTool, retiredToolResult, type CallTag, type Caller } from './surface-runtime.ts';
+import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, type CallTag, type Caller } from './surface-runtime.ts';
 import { forward, type OutboundProps } from './outbound.ts';
 import type { Access, SandboxHost } from './sandbox.ts';
 import { agentToken, toolCallRecorder } from './telemetry.ts';
@@ -58,22 +58,6 @@ function landing(): Response {
     docs: 'https://arcmira.com/docs/mcp-server',
     plugin: 'https://github.com/arcmira/mcp/tree/master/plugins/arcmira',
     source: 'https://github.com/arcmira/mcp',
-  });
-}
-
-/** A tools/call for a retired tool name, so a host with a cached tool list learns the current tools instead of "not found". */
-function retiredCall(message: unknown): Response | null {
-  const body = message as {
-    id?: unknown;
-    method?: string;
-    params?: { name?: string };
-  } | null;
-  const name = body?.params?.name;
-  if (body?.method !== 'tools/call' || typeof name !== 'string' || !isRetiredTool(name)) return null;
-  return Response.json({
-    jsonrpc: '2.0',
-    id: body.id ?? null,
-    result: retiredToolResult(name),
   });
 }
 
@@ -154,9 +138,6 @@ export default {
           }
         }
       }
-      // The retired names were /mcp tools; /mcp/apps never served them.
-      const retired = surface.path === MCP_PATH ? retiredCall(parsedBody ?? null) : null;
-      if (retired !== null) return retired;
       const deploy = env.CF_VERSION_METADATA?.id ?? null;
       const serveSkills = surface.path === MCP_PATH && !request.headers.has(FILE_SKILLS_HEADER);
       let cachedRecord: ReturnType<typeof toolCallRecorder> | undefined;
