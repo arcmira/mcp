@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.ts';
-import { PROTECTED_RESOURCE_PATH, challenge, isOAuthBearer, protectedResourceMetadata, tokenIsLive } from '../src/auth.ts';
+import { AUTHORIZATION_SERVER_PATH, PROTECTED_RESOURCE_PATH, authorizationServerMetadata, challenge, isOAuthBearer, keyFailure, protectedResourceMetadata, tokenIsLive } from '../src/auth.ts';
 
 function withFetch<T>(handler: (url: URL, init: RequestInit) => Response, body: () => Promise<T>): Promise<T> {
   const original = globalThis.fetch;
@@ -259,4 +259,123 @@ it('unreadable OAuth verification remains a temporary outage', async () => {
     () => new Response('not-json', { headers: { 'retry-after': '7' } }),
     () => assert.rejects(tokenIsLive('malformed-oauth-response', {}), /temporarily unavailable/),
   );
+  await withFetch(
+    () => Response.json([]),
+    () => assert.rejects(tokenIsLive('array-oauth-response', {}), /temporarily unavailable/),
+  );
+});
+
+it('unreadable /v1/me verification stays a temporary outage and never caches the account key', async () => {
+  for (const [label, answer] of [
+    ['non-json', () => new Response('<html>challenge</html>', { status: 200 })],
+    ['truncated-json', () => new Response('{"account":', { status: 200, headers: { 'content-type': 'application/json' } })],
+    ['null-json', () => Response.json(null)],
+    ['array-json', () => Response.json([])],
+  ] as const) {
+    const key = `arc_sk_unreadable_${label}`;
+    await withFetch(answer, () => assert.rejects(keyFailure(key, {}), /temporarily unavailable/, label));
+    let rechecked = 0;
+    await withFetch(
+      () => {
+        rechecked += 1;
+        return Response.json({ error: { reason: 'revoked' } }, { status: 401 });
+      },
+      async () => {
+        assert.equal(await keyFailure(key, {}), 'revoked', `${label} must not poison cache`);
+        assert.equal(rechecked, 1, `${label} must recheck upstream`);
+      },
+    );
+  }
+});
+
+describe('concurrent 200 and 401 auth checks never leave a revoked credential cached', () => {
+  for (const kind of ['account', 'oauth'] as const) {
+    for (const order of ['200-then-401', '401-then-200'] as const) {
+      it(`${kind} (${order}) forces a fresh upstream check after a concurrent 401`, async () => {
+        const credential = `${kind === 'account' ? 'arc_sk' : 'oauth'}_race_${order}`;
+        const pending: Array<(res: Response) => void> = [];
+        const original = globalThis.fetch;
+        globalThis.fetch = (() => new Promise<Response>((resolve) => pending.push(resolve))) as typeof fetch;
+        try {
+          const check = () => (kind === 'account' ? keyFailure(credential, {}) : tokenIsLive(credential, {}));
+          const first = check();
+          const second = check();
+          assert.equal(pending.length, 2);
+          const ok = () => Response.json({ account: { id: 'acc_1' }, accessTokenExpiresAt: Date.now() + 60_000 });
+          const revoked = () => Response.json({ error: { reason: 'revoked' } }, { status: 401 });
+          if (order === '200-then-401') {
+            pending[0]!(ok());
+            await first;
+            pending[1]!(revoked());
+            await second;
+          } else {
+            pending[1]!(revoked());
+            await second;
+            pending[0]!(ok());
+            await first;
+          }
+        } finally {
+          globalThis.fetch = original;
+        }
+        let followUpCalls = 0;
+        await withFetch(
+          () => {
+            followUpCalls += 1;
+            return Response.json({ error: { reason: 'revoked' } }, { status: 401 });
+          },
+          async () => {
+            if (kind === 'account') assert.equal(await keyFailure(credential, {}), 'revoked');
+            else assert.equal(await tokenIsLive(credential, {}), false);
+            assert.equal(followUpCalls, 1, 'credential must not remain cached after a concurrent 401');
+          },
+        );
+      });
+    }
+  }
+});
+
+describe('authorizationServerMetadata', () => {
+  it('adds CORS headers and caches only 2xx responses, answering 503 on network failures', async () => {
+    const ok = await withFetch(
+      (url, init) => {
+        assert.equal(url.pathname, AUTHORIZATION_SERVER_PATH);
+        assert.equal(init.redirect, 'manual');
+        return Response.json({ issuer: 'https://api.test' });
+      },
+      () => authorizationServerMetadata({ ARCMIRA_API_BASE: 'https://api.test' }),
+    );
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('access-control-allow-origin'), '*');
+    assert.equal(ok.headers.get('cache-control'), 'public, max-age=300');
+
+    const outage = await withFetch(
+      () => new Response('bad gateway', { status: 502, headers: { 'content-type': 'text/plain', 'retry-after': '5' } }),
+      () => authorizationServerMetadata({ ARCMIRA_API_BASE: 'https://api.test' }),
+    );
+    assert.equal(outage.status, 502);
+    assert.equal(outage.headers.get('access-control-allow-origin'), '*');
+    assert.equal(outage.headers.get('cache-control'), 'no-store');
+    assert.equal(outage.headers.get('retry-after'), '5');
+
+    const redirected = await withFetch(
+      () => new Response(null, { status: 302, headers: { location: 'https://evil.invalid' } }),
+      () => authorizationServerMetadata({ ARCMIRA_API_BASE: 'https://api.test' }),
+    );
+    assert.equal(redirected.status, 502);
+    assert.equal(redirected.headers.get('cache-control'), 'no-store');
+    assert.equal(redirected.headers.get('access-control-allow-origin'), '*');
+
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('connection reset');
+    }) as typeof fetch;
+    try {
+      const crashed = await authorizationServerMetadata({ ARCMIRA_API_BASE: 'https://api.test' });
+      assert.equal(crashed.status, 503);
+      assert.equal(crashed.headers.get('cache-control'), 'no-store');
+      assert.equal(crashed.headers.get('access-control-allow-origin'), '*');
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
 });

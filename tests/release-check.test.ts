@@ -69,8 +69,13 @@ describe('the release check', () => {
     assert.equal(dated.status, 0, dated.stderr);
   });
 
-  it('runs before the step that ships in every workflow that ships a release, which is every workflow but pull request CI', () => {
-    const releases = readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name) && name !== 'ci.yml');
+  it('runs before shipping in every release workflow', () => {
+    const checks = new Set(['ci.yml', 'tear-nightly.yml']);
+    for (const workflow of checks) {
+      const source = readFileSync(new URL(workflow, WORKFLOWS), 'utf8');
+      for (const ships of Object.values(SHIPS)) assert.doesNotMatch(source, ships, workflow);
+    }
+    const releases = readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name) && !checks.has(name));
     assert.deepEqual(releases.sort(), Object.keys(SHIPS).sort());
     for (const [workflow, ships] of Object.entries(SHIPS)) {
       const list = steps(workflow);

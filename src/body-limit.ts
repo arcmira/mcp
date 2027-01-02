@@ -13,7 +13,7 @@ export function tooLarge(): Response {
         data: { code: 'request_too_large', limit_bytes: BODY_LIMIT },
       },
     },
-    { status: 413 },
+    { status: 413, headers: { 'Access-Control-Allow-Origin': '*' } },
   );
 }
 
@@ -62,10 +62,10 @@ const UTF8 = new TextDecoder();
 export type BoundedBody = { over: true } | { over: false; text: string };
 
 /**
- * Reads a request body once up to BODY_LIMIT bytes without a TransformStream or Request clone.
- * Cancels the underlying reader as soon as a chunk pushes the byte total past BODY_LIMIT.
+ * Reads a request body once up to the specified byte limit without a TransformStream or Request clone.
+ * Cancels the underlying reader as soon as a chunk pushes the byte total past the limit.
  */
-export async function readBodyBounded(request: Request): Promise<BoundedBody> {
+export async function readBodyBounded(request: Request, limit = BODY_LIMIT): Promise<BoundedBody> {
   const body = request.body;
   if (body === null) return { over: false, text: '' };
   const reader = body.getReader();
@@ -76,7 +76,7 @@ export async function readBodyBounded(request: Request): Promise<BoundedBody> {
     if (next.done) break;
     const chunk = next.value;
     seen += chunk.byteLength;
-    if (seen > BODY_LIMIT) {
+    if (seen > limit) {
       await reader.cancel().catch(() => undefined);
       return { over: true };
     }

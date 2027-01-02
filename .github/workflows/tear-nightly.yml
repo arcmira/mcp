@@ -1,0 +1,39 @@
+name: Tear nightly
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [101, 307, 911, 2027]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tear test tests/tear/*.system.ts --seed ${{ matrix.seed }} --runs 500 --schedule random --twice
+        env:
+          TEAR_NO_NAMESPACES: "1"
+          TMPDIR: /dev/shm

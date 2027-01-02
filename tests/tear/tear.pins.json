@@ -1,0 +1,40 @@
+{
+  "minPins": 7,
+  "pins": [
+    {
+      "name": "preflight-before-auth",
+      "test": "protocol",
+      "token": "tpbt1_VFBCVAEDF5wjsGWDy3sBAAAKAAAAAGmo1lo"
+    },
+    {
+      "name": "invalid-retired-envelope",
+      "test": "protocol",
+      "token": "tpbt1_VFBCVAEDpO-fffnS0qcCAAQKAAAAAAAAAQAAAABpP_rf"
+    },
+    {
+      "name": "session-expiry",
+      "test": "cache",
+      "token": "tpbt1_VFBCVAEDfm-GeODiGm4JAAEFAAAAAAAAAQAAAAAAAAEAAAAAAAABAAAAAAAAAQAAAAAAAAEAAAAAQAABAAAAAAEPcGxhdGZvcm06d29ya2VyAQABAQIca2VlcCB3b3JrZXI6IGJhY2tncm91bmQgd29yaxtjdXQgd29ya2VyOiBiYWNrZ3JvdW5kIHdvcmsAAAEAAAAAQAABAAAAAAEPcGxhdGZvcm06d29ya2VyAQABAQIca2VlcCB3b3JrZXI6IGJhY2tncm91bmQgd29yaxtjdXQgd29ya2VyOiBiYWNrZ3JvdW5kIHdvcmtXcNaF"
+    },
+    {
+      "name": "revocation-race",
+      "test": "cache",
+      "token": "tpbt1_VFBCVAEDx32qYJzE-7wFAAQFAAAAAAABAgAAAABAAAEAAAAAAQ9wbGF0Zm9ybTp3b3JrZXIBAAEBAhxrZWVwIHdvcmtlcjogYmFja2dyb3VuZCB3b3JrG2N1dCB3b3JrZXI6IGJhY2tncm91bmQgd29yawAAAQAAAABAAAEAAAAAAQ9wbGF0Zm9ybTp3b3JrZXIBAAEBAhxrZWVwIHdvcmtlcjogYmFja2dyb3VuZCB3b3JrG2N1dCB3b3JrZXI6IGJhY2tncm91bmQgd29ya5yeYPM"
+    },
+    {
+      "name": "caller-isolation",
+      "test": "parallel",
+      "token": "tpbt1_VFBCVAEDKF0RD4F5daIHAAECAAAAAAAAAgAAAAAAAAIAAAAAAAACAAAAAAABAgAAAAAAAAEAAAAAAAABAAAAAEBO6y0"
+    },
+    {
+      "name": "auth-recovery",
+      "test": "faults",
+      "token": "tpbt1_VFBCVAEDBfaaZfwAu3wHAAIQAAAAAAAAAQAAAAAAAAEAAAAAAAABAAAAAAAAAQAAAAAAAAEAAAAAAAABAAAAAMdM21g"
+    },
+    {
+      "name": "tool-recovery",
+      "test": "faults",
+      "token": "tpbt1_VFBCVAED4gU53tq262QHAA4QAAAAAAAAAQAAAAAAAAEAAAAAAAABAAAAAAAAAQAAAAAAAAEAAAAAAAABAAAAAKoOFvE"
+    }
+  ]
+}

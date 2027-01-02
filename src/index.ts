@@ -12,11 +12,11 @@ import {
 } from './auth.ts';
 import { declaresTooLarge, readBodyBounded, tooLarge } from './body-limit.ts';
 import { ICON_PATH, SERVER_CARD_PATHS, serverCardResponse } from './card.ts';
-import { handleMcpHttp, validateOriginAndHost } from './fast-mcp.ts';
+import { handleMcpHttp, preflightResponse, validateOriginAndHost } from './fast-mcp.ts';
 import { hostLoadLines } from './host-load.ts';
 import { servesSkillRequest } from './mcp-skills-data.ts';
 import { OPENAI_APPS_CHALLENGE, OPENAI_APPS_CHALLENGE_PATH } from './openai-challenge.ts';
-import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, isRetiredTool, retiredToolResult, type CallTag, type Caller } from './surface-runtime.ts';
+import { APPS_PATH, FILE_SKILLS_HEADER, MCP_PATH, SURFACES, type CallTag, type Caller } from './surface-runtime.ts';
 import { forward, type OutboundProps } from './outbound.ts';
 import type { Access, SandboxHost } from './sandbox.ts';
 import { agentToken, toolCallRecorder } from './telemetry.ts';
@@ -30,6 +30,17 @@ export interface Env extends ApiEnv {
 }
 
 const BROWSER_ORIGINS = ['claude.ai', 'chatgpt.com', 'localhost', '127.0.0.1'];
+
+const DISCOVERY_PREFLIGHT_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, OPTIONS',
+  'access-control-allow-headers': 'Content-Type, Accept, MCP-Protocol-Version',
+  'access-control-max-age': '86400',
+} as const;
+
+function discoveryPreflight(): Response {
+  return new Response(null, { status: 204, headers: DISCOVERY_PREFLIGHT_HEADERS });
+}
 
 /**
  * The only network a sandbox program has. Every fetch() inside the isolate lands here; anything
@@ -61,22 +72,6 @@ function landing(): Response {
   });
 }
 
-/** A tools/call for a retired tool name, so a host with a cached tool list learns the current tools instead of "not found". */
-function retiredCall(message: unknown): Response | null {
-  const body = message as {
-    id?: unknown;
-    method?: string;
-    params?: { name?: string };
-  } | null;
-  const name = body?.params?.name;
-  if (body?.method !== 'tools/call' || typeof name !== 'string' || !isRetiredTool(name)) return null;
-  return Response.json({
-    jsonrpc: '2.0',
-    id: body.id ?? null,
-    result: retiredToolResult(name),
-  });
-}
-
 /** One sandbox per tool call, so the outbound tags each upstream request with that call. */
 function sandboxFor(env: Env, ctx: ExecutionContext, key: string, inboundClient: string | null, listing: string | null): ((call: CallTag, access: Access) => SandboxHost) | null {
   const loader = env.LOADER;
@@ -97,6 +92,10 @@ export default {
     const url = new URL(request.url);
     const surface = SURFACES.get(url.pathname);
     if (surface !== undefined) {
+      // Browsers ask permission to send Authorization before they send the credential.
+      if (request.method === 'OPTIONS' && request.headers.get('origin') && request.headers.get('access-control-request-method')) {
+        return validateOriginAndHost(request, url, BROWSER_ORIGINS) ?? preflightResponse();
+      }
       const key = apiKeyOf(request);
       // The source tag on a listing's copy of the address. It rides to the API on every call and back to the host in the sign-in challenge.
       const listing = listingOf(url);
@@ -123,7 +122,10 @@ export default {
           },
           {
             status: error.status,
-            headers: error.retryAfter ? { 'retry-after': error.retryAfter } : {},
+            headers: {
+              'access-control-allow-origin': '*',
+              ...(error.retryAfter ? { 'retry-after': error.retryAfter, 'access-control-expose-headers': 'Retry-After' } : {}),
+            },
           },
         );
       }
@@ -150,9 +152,6 @@ export default {
           }
         }
       }
-      // The retired names were /mcp tools; /mcp/apps never served them.
-      const retired = surface.path === MCP_PATH ? retiredCall(parsedBody ?? null) : null;
-      if (retired !== null) return retired;
       const deploy = env.CF_VERSION_METADATA?.id ?? null;
       const serveSkills = surface.path === MCP_PATH && !request.headers.has(FILE_SKILLS_HEADER);
       let cachedRecord: ReturnType<typeof toolCallRecorder> | undefined;
@@ -182,13 +181,25 @@ export default {
       return response;
     }
     if (url.pathname === PROTECTED_RESOURCE_PATH || url.pathname === `${PROTECTED_RESOURCE_PATH}${MCP_PATH}`) {
-      return Response.json(protectedResourceMetadata(url.origin, env, MCP_PATH, listingOf(url)), { headers: { 'cache-control': 'public, max-age=300' } });
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return Response.json(protectedResourceMetadata(url.origin, env, MCP_PATH, listingOf(url)), {
+        headers: { 'cache-control': 'public, max-age=300', 'access-control-allow-origin': '*' },
+      });
     }
     if (url.pathname === `${PROTECTED_RESOURCE_PATH}${APPS_PATH}`) {
-      return Response.json(protectedResourceMetadata(url.origin, env, APPS_PATH, listingOf(url)), { headers: { 'cache-control': 'public, max-age=300' } });
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return Response.json(protectedResourceMetadata(url.origin, env, APPS_PATH, listingOf(url)), {
+        headers: { 'cache-control': 'public, max-age=300', 'access-control-allow-origin': '*' },
+      });
     }
-    if (url.pathname === AUTHORIZATION_SERVER_PATH) return authorizationServerMetadata(env);
-    if (SERVER_CARD_PATHS.has(url.pathname)) return serverCardResponse(url.origin);
+    if (url.pathname === AUTHORIZATION_SERVER_PATH) {
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return authorizationServerMetadata(env);
+    }
+    if (SERVER_CARD_PATHS.has(url.pathname)) {
+      if (request.method === 'OPTIONS') return discoveryPreflight();
+      return serverCardResponse(url.origin);
+    }
     if (url.pathname === OPENAI_APPS_CHALLENGE_PATH) {
       return new Response(OPENAI_APPS_CHALLENGE, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }

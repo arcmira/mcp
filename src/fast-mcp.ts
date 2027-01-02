@@ -15,7 +15,7 @@ import type { ClientInfo } from './api.ts';
 import { SKILLS_CACHE, SKILLS_EXTENSION, skillEntries, skillEntryByUri, skillFileByUri } from './mcp-skills-data.ts';
 import { WEEKLY_JOB_BY_NAME, WEEKLY_JOB_LIST, weeklyJobResult } from './prompts.ts';
 import { referenceText } from './reference.ts';
-import { MCP_PATH, executeToolCall, listedToolsOf, type Caller, type Surface } from './surface-runtime.ts';
+import { MCP_PATH, executeToolCall, isRetiredTool, listedToolsOf, retiredToolResult, type Caller, type Surface } from './surface-runtime.ts';
 import { VERSION_LINE, type AnyToolSpec } from './tools.ts';
 
 /** Matches the default CORS headers emitted by `agents/mcp/server`. */
@@ -43,9 +43,16 @@ const MODERN_VERSIONS = [MODERN_VERSION] as const;
 const MODERN_SERVER_META = { [SERVER_INFO_META_KEY]: SERVER_INFO } as const;
 const LOCALHOST_SET = new Set<string>(LOCALHOST_HOSTNAMES);
 
+export function preflightResponse(): Response {
+  const headers = new Headers(corsHeaders());
+  headers.set('Vary', 'Origin');
+  return new Response(null, { status: 200, headers });
+}
+
 function withCors(response: Response): Response {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(CORS_INIT)) headers.set(name, value);
+  headers.set('Vary', 'Origin');
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -248,7 +255,14 @@ function prepareRequest(
       if (modern) {
         return strictFallback ? null : { kind: 'static', body: jsonRpcItemError(id, -32601, 'Method not found'), status: 404 };
       }
-      if (!rec || typeof rec.protocolVersion !== 'string' || typeof rec.capabilities !== 'object' || rec.capabilities === null || typeof rec.clientInfo !== 'object' || rec.clientInfo === null) {
+      if (
+        !rec ||
+        typeof rec.protocolVersion !== 'string' ||
+        !isPlainRecord(rec.capabilities) ||
+        !isPlainRecord(rec.clientInfo) ||
+        typeof rec.clientInfo.name !== 'string' ||
+        typeof rec.clientInfo.version !== 'string'
+      ) {
         return strictFallback ? null : { kind: 'static', body: jsonRpcItemError(id, -32602, 'Invalid initialize params') };
       }
       const requested = rec.protocolVersion;
@@ -367,6 +381,12 @@ function prepareRequest(
       }
       if (rec.arguments !== undefined && (typeof rec.arguments !== 'object' || rec.arguments === null || Array.isArray(rec.arguments))) {
         return strictFallback ? null : { kind: 'static', body: jsonRpcItemError(id, -32602, invalidRecordArgumentsMessage(rec.arguments)) };
+      }
+      // Only /mcp served these names. Validate the envelope and arguments before offering a replacement.
+      if (surface.path === MCP_PATH && isRetiredTool(rec.name)) {
+        const hint = retiredToolResult(rec.name);
+        const result = modern ? { ...hint, resultType: 'complete', _meta: MODERN_SERVER_META } : hint;
+        return { kind: 'static', body: envelopeResult(id, JSON.stringify(result)) };
       }
       const tool = surface.toolByName.get(rec.name);
       if (!tool) {
@@ -520,7 +540,7 @@ async function dispatchMcp(
   caller: Caller,
   strictFallback: boolean,
 ): Promise<Response | null> {
-  if (request.method === 'OPTIONS') return new Response(null, { status: 200, headers: corsHeaders() });
+  if (request.method === 'OPTIONS') return preflightResponse();
   if (request.method !== 'POST') {
     return strictFallback ? null : jsonRpcErrorResponse(405, -32000, 'Method not allowed.');
   }
@@ -639,6 +659,16 @@ async function dispatchMcp(
       const out = await runPrepared(prepared, caller, deploy);
       return new Response(out.body, { status: out.status, headers: jsonHeaders() });
     }
+  }
+
+  if (Array.isArray(parsedBody) && protocolVersionHeader === MODERN_VERSION) {
+    return strictFallback
+      ? null
+      : jsonRpcErrorResponse(
+          400,
+          -32600,
+          `Bad Request: JSON-RPC batches may not contain requests for protocol revision ${MODERN_VERSION} or later`,
+        );
   }
 
   // Legacy 2025-era path: must have no modern headers and no _meta protocolVersion claim.

@@ -32,7 +32,7 @@ const cardHeaders = () =>
     'content-type': 'application/json',
     'cache-control': 'public, max-age=3600',
     'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET',
+    'access-control-allow-methods': 'GET, OPTIONS',
   }));
 
 let cachedCardTools: ReadonlyArray<Record<string, unknown>> | null = null;

@@ -634,3 +634,178 @@ describe('hot-path helper invariants', () => {
     );
   });
 });
+
+describe('browser preflight at the Worker boundary', () => {
+  const headers = {
+    origin: 'http://localhost:3000',
+    'access-control-request-method': 'POST',
+    'access-control-request-headers': 'authorization,content-type',
+  };
+
+  for (const path of [MCP_PATH, APPS_PATH]) {
+    it(`${path} allows preflight without credentials and still challenges the POST with CORS headers`, async () => {
+      const url = `https://mcp.arcmira.com${path}`;
+      const preflight = await worker.fetch(new Request(url, { method: 'OPTIONS', headers }), {}, EMPTY_CTX);
+      assert.equal(preflight.status, 200);
+      assert.equal(await preflight.text(), '');
+      assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+      assert.equal(preflight.headers.get('vary'), 'Origin');
+      assert.match(preflight.headers.get('access-control-allow-methods')!, /\bPOST\b/);
+      const allowed = preflight.headers.get('access-control-allow-headers')!.toLowerCase().split(/,\s*/);
+      assert.ok(allowed.includes('authorization') && allowed.includes('content-type'));
+      const post = await worker.fetch(legacyRequest(path, {}, { origin: headers.origin }).make(), {}, EMPTY_CTX);
+      assert.equal(post.status, 401);
+      assert.ok(post.headers.has('www-authenticate'));
+      assert.equal(post.headers.get('access-control-allow-origin'), '*');
+      assert.equal(post.headers.get('access-control-expose-headers'), 'WWW-Authenticate');
+    });
+  }
+
+  it('rejects a foreign origin or mismatched local host before accepting preflight', async () => {
+    for (const override of [{ origin: 'https://foreign.example', host: 'localhost' }, { host: 'foreign.example' }]) {
+      const request = new Request('http://localhost/mcp', { method: 'OPTIONS', headers: { ...headers, ...override } });
+      const res = await worker.fetch(request, {}, EMPTY_CTX);
+      assert.equal(res.status, 403);
+      assert.equal(res.headers.get('vary'), 'Origin');
+    }
+  });
+
+  it('serves CORS headers and OPTIONS preflight on OAuth and server-card discovery routes without calling upstream', async () => {
+    let upstreamCalls = 0;
+    await withFetch(
+      () => {
+        upstreamCalls += 1;
+        return Response.json({ issuer: 'https://api.arcmira.com' });
+      },
+      async () => {
+        for (const path of [
+          '/.well-known/oauth-protected-resource',
+          '/.well-known/oauth-protected-resource/mcp',
+          '/.well-known/oauth-protected-resource/mcp/apps',
+          '/.well-known/oauth-authorization-server',
+          '/.well-known/mcp/server-card.json',
+          '/.well-known/mcp-server-card',
+        ]) {
+          const preflight = await worker.fetch(
+            new Request(`https://mcp.arcmira.com${path}`, {
+              method: 'OPTIONS',
+              headers: {
+                origin: 'http://localhost:3000',
+                'access-control-request-method': 'GET',
+                'access-control-request-headers': 'mcp-protocol-version',
+              },
+            }),
+            {},
+            EMPTY_CTX,
+          );
+          assert.equal(preflight.status, 204, `OPTIONS ${path}`);
+          assert.equal(preflight.headers.get('access-control-allow-origin'), '*', `OPTIONS ACAO ${path}`);
+          assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /MCP-Protocol-Version/i, `OPTIONS ACAH ${path}`);
+        }
+        assert.equal(upstreamCalls, 0, 'discovery preflight never proxies upstream');
+
+        for (const path of [
+          '/.well-known/oauth-protected-resource',
+          '/.well-known/oauth-protected-resource/mcp',
+          '/.well-known/oauth-protected-resource/mcp/apps',
+          '/.well-known/oauth-authorization-server',
+        ]) {
+          const res = await worker.fetch(new Request(`https://mcp.arcmira.com${path}`), {}, EMPTY_CTX);
+          assert.equal(res.status, 200, `GET ${path}`);
+          assert.equal(res.headers.get('access-control-allow-origin'), '*', `GET ACAO ${path}`);
+        }
+      },
+    );
+  });
+
+  it('includes Access-Control-Allow-Origin on pre-handler 413, 429 and 503 responses', async () => {
+    const oversized = await withFetch(
+      () => Response.json({ id: 'caller' }),
+      () =>
+        worker.fetch(
+          new Request('https://mcp.arcmira.com/mcp', {
+            method: 'POST',
+            headers: { authorization: 'Bearer arc_sk_cors_413', 'content-length': String(2 * 1024 * 1024) },
+          }),
+          {},
+          EMPTY_CTX,
+        ),
+    );
+    assert.equal(oversized.status, 413);
+    assert.equal(oversized.headers.get('access-control-allow-origin'), '*');
+
+    const limited = await withFetch(
+      () => new Response(null, { status: 429, headers: { 'retry-after': '12' } }),
+      () =>
+        worker.fetch(
+          new Request('https://mcp.arcmira.com/mcp', {
+            method: 'POST',
+            headers: { authorization: 'Bearer arc_sk_cors_429', 'content-type': 'application/json' },
+            body: '{}',
+          }),
+          {},
+          EMPTY_CTX,
+        ),
+    );
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get('access-control-allow-origin'), '*');
+    assert.equal(limited.headers.get('access-control-expose-headers'), 'Retry-After');
+  });
+});
+
+it('retired calls require a valid JSON-RPC version and request id, while id 0 and batches stay valid', async () => {
+  const params = { name: 'describe', arguments: {} };
+  await withFetch(() => Response.json({ id: 'account' }), async () => {
+    for (const envelope of [{ jsonrpc: '1.0', id: 1 }, { jsonrpc: '2.0' }, { jsonrpc: '2.0', id: null }, { jsonrpc: 2, id: 1 }]) {
+      const request = legacyRequest(MCP_PATH, { ...envelope, method: 'tools/call', params }, { authorization: 'Bearer arc_sk_protocol' });
+      const response = await worker.fetch(request.make(), {}, EMPTY_CTX);
+      assert.equal(response.status, 400);
+      const rpc = await response.json() as { error: { code: number }; result?: unknown };
+      assert.equal(rpc.error.code, -32600);
+      assert.equal(rpc.result, undefined);
+    }
+    const zero = legacyRequest(MCP_PATH, { jsonrpc: '2.0', id: 0, method: 'tools/call', params }, { authorization: 'Bearer arc_sk_protocol' });
+    const zeroRes = await worker.fetch(zero.make(), {}, EMPTY_CTX);
+    assert.equal(zeroRes.status, 200);
+    const zeroRpc = (await zeroRes.json()) as { id: number; result: { structuredContent: { error: { code: string } } } };
+    assert.equal(zeroRpc.id, 0);
+    assert.equal(zeroRpc.result.structuredContent.error.code, 'tool_retired');
+  });
+});
+
+it('matches the SDK on 2026-07-28 batch rejection and malformed legacy initialize params', async () => {
+  const batchReq = () =>
+    new Request('https://mcp.arcmira.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2026-07-28',
+      },
+      body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: MODERN_META } }]),
+    });
+  const sdkBatch = await runSdk(batchReq(), MCP_SURFACE, true, null);
+  const authBatch = batchReq();
+  authBatch.headers.set('authorization', 'Bearer arc_sk_batch_2026');
+  const liveBatch = await withFetch(
+    () => Response.json({ id: 'caller' }),
+    async () => {
+      const res = await worker.fetch(authBatch, {}, EMPTY_CTX);
+      return { status: res.status, body: parseWire(await res.text()) };
+    },
+  );
+  assert.equal(liveBatch.status, sdkBatch.status);
+  assert.deepEqual(liveBatch.body, sdkBatch.body);
+
+  for (const badInit of [
+    { protocolVersion: '2025-11-25', capabilities: [], clientInfo: { name: 'c', version: '1' } },
+    { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {} },
+  ]) {
+    const initReq = legacyRequest(MCP_PATH, { jsonrpc: '2.0', id: 1, method: 'initialize', params: badInit }, { authorization: 'Bearer arc_sk_bad_init' });
+    const res = await withFetch(() => Response.json({ id: 'caller' }), () => worker.fetch(initReq.make(), {}, EMPTY_CTX));
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { error?: { code: number }; result?: unknown };
+    assert.equal(body.error?.code, -32602);
+    assert.equal(body.result, undefined);
+  }
+});

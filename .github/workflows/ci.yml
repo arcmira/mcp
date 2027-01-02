@@ -3,7 +3,13 @@ name: CI
 on:
   push:
     branches: [master]
+    paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -31,3 +37,24 @@ jobs:
       - run: pnpm skill:check
       - name: Manifest against the reviewed release contract
         run: pnpm manifest:check "file://$PWD/tests/fixtures/openapi.json"
+
+  tear:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:tear
+        env:
+          # Hosted Linux runners may deny unshare(). Keep the deterministic runtime enabled.
+          TEAR_NO_NAMESPACES: "1"
+          TMPDIR: /dev/shm

@@ -19,6 +19,7 @@
     "resolveJsonModule": true,
     "allowJs": true
   },
+  "exclude": ["tests/tear"],
   "include": [
     "src/**/*.ts",
     "tests/**/*.ts",
