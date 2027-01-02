@@ -150,6 +150,15 @@ describe("the sandbox outbound allowlists", () => {
     }
   });
 
+  it("counts multibyte writes in bytes at the exact outbound boundary", async () => {
+    const exact = JSON.stringify("é".repeat(8191));
+    const allowed = await through("write", post("/v1/monitors", exact));
+    assert.equal(allowed.sent[0]?.body, exact);
+    const refused = await through("write", post("/v1/monitors", exact + " "));
+    assert.equal(refused.response.status, 403);
+    assert.equal(refused.sent.length, 0);
+  });
+
   it("refuses a body over the cap, and an authenticated redirect", async () => {
     const big = await through("write", post("/v1/monitors", JSON.stringify({ name: "x".repeat(20_000) })));
     assert.equal(big.response.status, 403);

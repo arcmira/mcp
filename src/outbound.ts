@@ -1,4 +1,5 @@
 import { CALL_HEADER, CLIENT_HEADER, DEFAULT_API_BASE, LISTING_HEADER, READ_ONLY_HEADER, SRC, TOOL_HEADER, USER_AGENT, type Env } from './api.ts';
+import { readBodyBounded } from './body-limit.ts';
 import { outboundAllowed, type Access } from './sandbox.ts';
 
 export interface OutboundProps {
@@ -92,8 +93,9 @@ export async function forward(request: Request, env: Env, props: OutboundProps, 
   if (url.origin !== base.origin || !outboundAllowed(access, method, url.pathname)) return refused(base, access, method, url.pathname);
   let body: string | undefined;
   if (method !== 'GET') {
-    body = await request.text();
-    if (body.length > OUTBOUND_BODY_CAP) return refused(base, access, method, url.pathname, `The request body is over ${OUTBOUND_BODY_CAP} characters.`);
+    const read = await readBodyBounded(request, OUTBOUND_BODY_CAP);
+    if (read.over) return refused(base, access, method, url.pathname, `The request body is over ${OUTBOUND_BODY_CAP} bytes.`);
+    body = read.text;
   }
   url.searchParams.set('src', SRC);
   const headers = new Headers({ authorization: `Bearer ${props.key}`, accept: 'application/json', 'user-agent': USER_AGENT });

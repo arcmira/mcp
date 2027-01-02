@@ -35,7 +35,7 @@
     "types": "wrangler types",
     "typecheck": "tsc --noEmit && tsc -p tests/tear",
     "test": "node --test --experimental-strip-types --import ./tests/register.mjs tests/*.test.ts",
-    "test:tear": "tear test tests/tear/*.system.ts --seed 42 --schedule random --runs 100 --twice",
+    "test:tear": "tear test tests/tear/*.system.ts --seed 42 --schedule random --runs 100 --twice && node tests/tear/replay.mjs",
     "manifest:check": "node --experimental-strip-types scripts/check-manifest.ts",
     "release:check": "node --experimental-strip-types scripts/check-release.ts",
     "examples:check": "node --experimental-strip-types scripts/check-examples.ts",

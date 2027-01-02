@@ -3,7 +3,7 @@
 Install dependencies with `pnpm install --frozen-lockfile`. Use Node 22 and Bun 1.5.0, as in CI.
 
 - `pnpm test` runs the Node suite, including 200 generated examples for each property in `tests/properties.test.ts`.
-- `pnpm test:tear` runs the five systems with random scheduling and a fixed seed. Each system runs 100 trials twice with shrinking enabled. Coverage thresholds require all named cases to run.
+- `pnpm test:tear` runs the six systems with random scheduling and a fixed seed. Each system runs 100 trials twice with shrinking enabled. Coverage thresholds require all named cases to run. Seven pinned traces replay twice, then two isolated copies must fail on the expected assertions. The outbound system passes concurrent requests through ApiOutbound and checks route restrictions, credential and receipt isolation, and the 16 KiB UTF-8 boundary.
 - To replay a failure, prefix Tear's printed command with `pnpm exec` and append `--twice`. For example, this replays the invalid JSON-RPC version check.
 
 ```sh
